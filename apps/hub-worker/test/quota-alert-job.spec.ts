@@ -1,15 +1,19 @@
+import { UPSTASH_API_NOTE } from '@hub/common';
 import { QuotaAlertJob, QUOTA_STATE_KEY } from '../src/scheduler/quota-alert.job';
 
 const MB = 1024 * 1024;
 const TOKEN = '123456:SECRET-token_value';
+const UPSTASH_ENV = {
+  UPSTASH_EMAIL: 'ops@example.com',
+  UPSTASH_API_KEY: 'upstash-secret-api-key-999',
+  UPSTASH_DATABASE_ID: 'db-uuid-123',
+};
 
 function makeRedis(initial: Record<string, string> = {}) {
   const store = new Map<string, string>(Object.entries(initial));
   const r: any = {
     store,
-    info: jest.fn(async () => `total_commands_processed:${r.cmds}\r\nused_memory:${r.mem}\r\n`),
-    cmds: 1000,
-    mem: 1 * MB,
+    info: jest.fn(async () => ''),
     get: jest.fn(async (k: string) => store.get(k) ?? null),
     set: jest.fn(async (k: string, v: string, ...rest: any[]) => {
       if (rest.includes('NX') && store.has(k)) return null;
@@ -20,7 +24,15 @@ function makeRedis(initial: Record<string, string> = {}) {
   return r;
 }
 
-function make(opts: { redis?: any; size?: number; env?: Record<string, string | undefined> } = {}) {
+function make(
+  opts: {
+    redis?: any;
+    size?: number;
+    env?: Record<string, string | undefined>;
+    upstashHandler?: (url: string, init?: RequestInit) => Promise<any>;
+    telegramHandler?: (url: string, init?: RequestInit) => Promise<any>;
+  } = {},
+) {
   const env = { TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_CHAT_ID: '-100', ...opts.env };
   const saved: Record<string, string | undefined> = {};
   for (const k of Object.keys(env)) {
@@ -37,9 +49,24 @@ function make(opts: { redis?: any; size?: number; env?: Record<string, string | 
   }
   let now = Date.parse('2026-10-19T00:00:00Z');
   job.clock = () => now;
-  const fetchMock = jest.fn(async () => ({ ok: true, status: 200, text: async () => '' }) as any);
+  const telegramCalls: any[][] = [];
+  const upstashCalls: any[][] = [];
+  const fetchMock = jest.fn(async (url: any, init?: any) => {
+    const s = String(url);
+    if (s.includes('api.upstash.com/v2/redis/stats/')) {
+      upstashCalls.push([s, init]);
+      if (opts.upstashHandler) return opts.upstashHandler(s, init);
+      return { ok: true, status: 200, json: async () => ({ total_monthly_requests: 1000, current_storage: 1 * MB }) } as any;
+    }
+    if (s.includes('api.telegram.org/')) {
+      telegramCalls.push([s, init]);
+      if (opts.telegramHandler) return opts.telegramHandler(s, init);
+      return { ok: true, status: 200, text: async () => '' } as any;
+    }
+    throw new Error(`Unexpected fetch URL: ${s}`);
+  });
   job.fetchImpl = fetchMock as any;
-  return { job, prisma, redis, fetchMock, advance: (ms: number) => (now += ms) };
+  return { job, prisma, redis, fetchMock, telegramCalls, upstashCalls, advance: (ms: number) => (now += ms) };
 }
 
 describe('QuotaAlertJob (ADR-263)', () => {
@@ -127,34 +154,102 @@ describe('QuotaAlertJob (ADR-263)', () => {
     expect(logs.join('')).not.toContain('SECRET-token_value');
   });
 
-  it('Upstash: đếm lệnh cộng dồn từ INFO; vượt 80% trần 500k thì báo; ghi chú ước lượng', async () => {
+  it('chưa cấu hình 3 biến Upstash API: không gọi redis.info, không gọi api.upstash.com, vẫn đo Neon', async () => {
     const redis = makeRedis();
-    const { job, fetchMock, advance } = make({ redis });
-    await job.tick(); // mốc đầu: acc 0
-    let r = await job.tick();
-    for (let i = 0; i < 4; i++) {
-      advance(900_000); // kẹp 200/s × 900s = 180k mỗi nhịp
-      redis.cmds += 105_000; // 4 nhịp = 420k = 84%
-      r = await job.tick();
-    }
-    expect(r.readings.find((x) => x.id === 'upstash_commands')).toMatchObject({ used: 420_000, level: 'warning' });
-    const text = JSON.parse((fetchMock.mock.calls[0] as any[])[1].body).text;
-    expect(text).toContain('Upstash');
-    expect(text).toContain('420,000');
-    expect(text).toContain('ước lượng');
+    const { job, upstashCalls } = make({ redis, size: 100 * MB });
+    const r = await job.tick();
+    expect(redis.info).not.toHaveBeenCalled();
+    expect(upstashCalls).toHaveLength(0);
+    expect(r.readings.map((x) => x.id)).toEqual(['neon_storage']);
   });
 
-  it('dung lượng Upstash chỉ đo khi đặt trần; INFO thiếu trường: bỏ qua, không ném', async () => {
+  it('đã cấu hình 3 biến Upstash API: gọi đúng URL + Basic Auth, đọc total_monthly_requests và current_storage, vượt 80%/95% gửi Telegram kèm UPSTASH_API_NOTE', async () => {
     const redis = makeRedis();
-    redis.mem = 250 * MB;
-    const a = make({ redis, env: { QUOTA_UPSTASH_MEMORY_BYTES: String(256 * MB) } });
-    const r = await a.job.tick();
-    expect(r.readings.find((x) => x.id === 'upstash_memory')).toMatchObject({ level: 'critical' });
-    const b = make({ redis: makeRedis() });
-    expect((await b.job.tick()).readings.find((x) => x.id === 'upstash_memory')).toBeUndefined();
-    const c = make({ redis: makeRedis() });
-    c.redis.info.mockResolvedValue('# Server\r\nredis_version:6\r\n');
-    await expect(c.job.tick()).resolves.toMatchObject({ skipped: false });
+    let monthly = 420_000;
+    let storage = 250 * MB;
+    const { job, upstashCalls, telegramCalls } = make({
+      redis,
+      env: { ...UPSTASH_ENV, QUOTA_UPSTASH_MEMORY_BYTES: String(256 * MB) },
+      upstashHandler: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ total_monthly_requests: monthly, current_storage: storage }),
+      }),
+    });
+
+    const r = await job.tick();
+    expect(redis.info).not.toHaveBeenCalled();
+    expect(upstashCalls).toHaveLength(1);
+    const [url, init] = upstashCalls[0];
+    expect(url).toBe(`https://api.upstash.com/v2/redis/stats/${UPSTASH_ENV.UPSTASH_DATABASE_ID}`);
+    const expectedBasic = Buffer.from(`${UPSTASH_ENV.UPSTASH_EMAIL}:${UPSTASH_ENV.UPSTASH_API_KEY}`).toString('base64');
+    expect(init.headers.Authorization).toBe(`Basic ${expectedBasic}`);
+
+    expect(r.readings.find((x) => x.id === 'upstash_commands')).toMatchObject({ used: 420_000, level: 'warning' });
+    expect(r.readings.find((x) => x.id === 'upstash_memory')).toMatchObject({ used: 250 * MB, level: 'critical' });
+    expect(telegramCalls).toHaveLength(2);
+    const cmdText = JSON.parse(telegramCalls[0][1].body).text;
+    expect(cmdText).toContain('Upstash');
+    expect(cmdText).toContain('420,000');
+    expect(cmdText).toContain(UPSTASH_API_NOTE);
+
+    // Không đặt QUOTA_UPSTASH_MEMORY_BYTES -> không đo upstash_memory
+    const noMem = make({ env: UPSTASH_ENV });
+    expect((await noMem.job.tick()).readings.find((x) => x.id === 'upstash_memory')).toBeUndefined();
+  });
+
+  it('state cũ trong Redis là critical (từ INFO cũ), Upstash API trả 10_000 (2%): hạ mức về ok, gửi tin ĐÃ HẠ, cập nhật state', async () => {
+    const oldState = {
+      v: 1,
+      resources: { upstash_commands: { level: 'critical', notifiedAt: 1000 } },
+      upstash: { period: '2026-10', last: 11_000_000, acc: 500_000 },
+      persistedAt: 1000,
+    };
+    const redis = makeRedis({ [QUOTA_STATE_KEY]: JSON.stringify(oldState) });
+    const { job, telegramCalls } = make({
+      redis,
+      env: UPSTASH_ENV,
+      upstashHandler: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ total_monthly_requests: 10_000, current_storage: 0 }),
+      }),
+    });
+    const r = await job.tick();
+    expect(r.readings.find((x) => x.id === 'upstash_commands')).toMatchObject({ used: 10_000, level: 'ok' });
+    expect(r.sent).toEqual([{ id: 'upstash_commands', kind: 'down', ok: true }]);
+    expect(JSON.parse(telegramCalls[0][1].body).text).toContain('ĐÃ HẠ');
+    const saved = JSON.parse(redis.store.get(QUOTA_STATE_KEY)!);
+    expect(saved.resources.upstash_commands.level).toBe('ok');
+  });
+
+  it('lỗi Upstash API (401, 429, 500, timeout/network, JSON hỏng): không ném, vẫn đo Neon, không lộ API key hay Basic Auth', async () => {
+    const basicAuth = Buffer.from(`${UPSTASH_ENV.UPSTASH_EMAIL}:${UPSTASH_ENV.UPSTASH_API_KEY}`).toString('base64');
+    const logs: string[] = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    (process.stdout as any).write = (c: any) => (logs.push(String(c)), true);
+    try {
+      const responses = [
+        async () => ({ ok: false, status: 401, text: async () => `unauthorized ${UPSTASH_ENV.UPSTASH_API_KEY} Basic ${basicAuth}` }),
+        async () => ({ ok: false, status: 429, text: async () => 'rate limit' }),
+        async () => ({ ok: false, status: 500, text: async () => 'server error' }),
+        async () => {
+          throw new Error(`network fail ${UPSTASH_ENV.UPSTASH_API_KEY} ${basicAuth}`);
+        },
+        async () => ({ ok: true, status: 200, json: async () => ({ bad: 'payload' }) }),
+      ];
+      for (const handler of responses) {
+        const { job } = make({ env: UPSTASH_ENV, size: 100 * MB, upstashHandler: handler });
+        const r = await job.tick();
+        expect(r.skipped).toBe(false);
+        expect(r.readings.map((x) => x.id)).toEqual(['neon_storage']);
+      }
+    } finally {
+      (process.stdout as any).write = orig;
+    }
+    const output = logs.join('');
+    expect(output).not.toContain(UPSTASH_ENV.UPSTASH_API_KEY);
+    expect(output).not.toContain(basicAuth);
   });
 
   it('L2: Redis lỗi hoàn toàn: vẫn đo Neon, báo kèm dòng "trạng thái tạm", chống spam trong phiên', async () => {
@@ -184,20 +279,6 @@ describe('QuotaAlertJob (ADR-263)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('TB-1: bộ đếm INFO dao động giữa hai node không làm acc phồng', async () => {
-    const redis = makeRedis();
-    const { job, advance } = make({ redis });
-    redis.cmds = 11_000_000;
-    await job.tick();
-    for (let i = 0; i < 6; i++) {
-      advance(15 * 60_000);
-      redis.cmds = i % 2 === 0 ? 9_000_000 : 11_000_000;
-      const r = await job.tick();
-      expect(r.readings.find((x) => x.id === 'upstash_commands')!.used).toBe(0);
-    }
-    expect((job as any).state.upstash.anomalies).toBeGreaterThanOrEqual(6);
-  });
-
   it('khoá nhịp: instance thứ hai không chạy cùng lượt', async () => {
     const redis = makeRedis();
     const a = make({ redis, size: 450 * MB });
@@ -207,7 +288,7 @@ describe('QuotaAlertJob (ADR-263)', () => {
   });
 
   it('lỗi đọc Neon: bỏ Neon, vẫn đo Upstash, không ném', async () => {
-    const { job, prisma } = make();
+    const { job, prisma } = make({ env: UPSTASH_ENV });
     prisma.databaseSizeBytes.mockRejectedValue(new Error('neon asleep'));
     const r = await job.tick();
     expect(r.readings.map((x) => x.id)).toEqual(['upstash_commands']);

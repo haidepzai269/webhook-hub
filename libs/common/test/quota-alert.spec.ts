@@ -2,12 +2,15 @@ import {
   advanceCommandPeriod,
   decideNotify,
   formatQuotaMessage,
+  hasUpstashApiConfig,
   parseInfoNumber,
+  parseUpstashStats,
   quotaLevelFor,
   quotaPct,
   resolveQuotaConfig,
   scrubTelegramToken,
 } from '../src/quota';
+import { scrubSecrets } from '../src/quota/quota-alert';
 
 const cfg = { warnPct: 80, critPct: 95 };
 
@@ -108,5 +111,56 @@ describe('quota-alert (ADR-263)', () => {
   it('scrub token bot khỏi chuỗi lỗi', () => {
     expect(scrubTelegramToken('fail https://api.telegram.org/bot123456:ABC-def_ghi/sendMessage')).not.toContain('ABC-def_ghi');
     expect(scrubTelegramToken('x SECRETTOKEN123 y', 'SECRETTOKEN123')).toBe('x *** y');
+  });
+
+  it('cấu hình Upstash API: đọc 3 biến (trim) và kiểm tra hasUpstashApiConfig', () => {
+    const empty = resolveQuotaConfig({});
+    expect(empty).toMatchObject({ upstashEmail: '', upstashApiKey: '', upstashDatabaseId: '' });
+    expect(hasUpstashApiConfig(empty)).toBe(false);
+
+    const partial = resolveQuotaConfig({ UPSTASH_EMAIL: ' a@b.com ', UPSTASH_API_KEY: 'key-123' });
+    expect(hasUpstashApiConfig(partial)).toBe(false);
+
+    const full = resolveQuotaConfig({
+      UPSTASH_EMAIL: ' a@b.com ',
+      UPSTASH_API_KEY: ' key-123 ',
+      UPSTASH_DATABASE_ID: ' db-456 ',
+    });
+    expect(full).toMatchObject({ upstashEmail: 'a@b.com', upstashApiKey: 'key-123', upstashDatabaseId: 'db-456' });
+    expect(hasUpstashApiConfig(full)).toBe(true);
+  });
+
+  it('parseUpstashStats: hợp lệ, current_storage = 0, thiếu/lỗi trả null', () => {
+    expect(parseUpstashStats({ total_monthly_requests: 12345, current_storage: 67890 })).toEqual({
+      totalMonthlyRequests: 12345,
+      currentStorageBytes: 67890,
+    });
+    expect(parseUpstashStats({ total_monthly_requests: 0, current_storage: 0 })).toEqual({
+      totalMonthlyRequests: 0,
+      currentStorageBytes: 0,
+    });
+    expect(parseUpstashStats({ total_monthly_requests: 500 })).toEqual({
+      totalMonthlyRequests: 500,
+      currentStorageBytes: null,
+    });
+    expect(parseUpstashStats({ current_storage: 100 })).toBeNull();
+    expect(parseUpstashStats({ total_monthly_requests: -1 })).toBeNull();
+    expect(parseUpstashStats({ total_monthly_requests: NaN })).toBeNull();
+    expect(parseUpstashStats({ total_monthly_requests: Infinity })).toBeNull();
+    expect(parseUpstashStats(null)).toBeNull();
+    expect(parseUpstashStats([])).toBeNull();
+    expect(parseUpstashStats('bad')).toBeNull();
+  });
+
+  it('scrubSecrets: lọc token bot, API key, basicAuth base64; bỏ qua chuỗi quá ngắn', () => {
+    const apiKey = 'upstash-secret-api-key-999';
+    const basicAuth = Buffer.from(`admin@example.com:${apiKey}`).toString('base64');
+    const raw = `401 Basic ${basicAuth} key=${apiKey} https://api.telegram.org/bot123456:ABC-def_ghi/sendMessage short=abc`;
+    const scrubbed = scrubSecrets(raw, [apiKey, basicAuth, 'abc', undefined]);
+    expect(scrubbed).not.toContain(apiKey);
+    expect(scrubbed).not.toContain(basicAuth);
+    expect(scrubbed).not.toContain('ABC-def_ghi');
+    expect(scrubbed).toContain('bot***');
+    expect(scrubbed).toContain('short=abc');
   });
 });
