@@ -23,6 +23,13 @@ export const DEFAULT_QUOTA_WARN_PCT = 80;
 export const DEFAULT_QUOTA_CRIT_PCT = 95;
 export const DEFAULT_QUOTA_INTERVAL_MS = 15 * 60_000;
 export const DEFAULT_QUOTA_REPEAT_MS = 24 * 3_600_000;
+export const UPSTASH_API_BASE = 'https://api.upstash.com/v2/redis/stats';
+export const UPSTASH_API_NOTE = 'Nguồn: Upstash Developer API (số liệu thực tế trong tháng).';
+
+export interface UpstashApiStats {
+  totalMonthlyRequests: number;
+  currentStorageBytes: number | null;
+}
 
 export interface QuotaConfig {
   warnPct: number;
@@ -38,6 +45,9 @@ export interface QuotaConfig {
   upstashMaxCmdPerSec: number;
   /** Trần khoảng thời gian tính kẹp (giây): sau khoảng ngủ đêm ~8h, elapsed không được nới mức kẹp lên hàng triệu. */
   upstashMaxGapSec: number;
+  upstashEmail: string;
+  upstashApiKey: string;
+  upstashDatabaseId: string;
 }
 
 function num(v: string | undefined): number | null {
@@ -64,7 +74,24 @@ export function resolveQuotaConfig(env: Record<string, string | undefined> = pro
     upstashMemoryBytes: num(env.QUOTA_UPSTASH_MEMORY_BYTES),
     upstashMaxCmdPerSec: num(env.QUOTA_UPSTASH_MAX_CMD_PER_SEC) ?? DEFAULT_UPSTASH_MAX_CMD_PER_SEC,
     upstashMaxGapSec: num(env.QUOTA_UPSTASH_MAX_GAP_SEC) ?? DEFAULT_UPSTASH_MAX_GAP_SEC,
+    upstashEmail: env.UPSTASH_EMAIL?.trim() || '',
+    upstashApiKey: env.UPSTASH_API_KEY?.trim() || '',
+    upstashDatabaseId: env.UPSTASH_DATABASE_ID?.trim() || '',
   };
+}
+
+export function hasUpstashApiConfig(cfg: Pick<QuotaConfig, 'upstashEmail' | 'upstashApiKey' | 'upstashDatabaseId'>): boolean {
+  return cfg.upstashEmail !== '' && cfg.upstashApiKey !== '' && cfg.upstashDatabaseId !== '';
+}
+
+export function parseUpstashStats(payload: unknown): UpstashApiStats | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const obj = payload as Record<string, unknown>;
+  const v = obj.total_monthly_requests;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return null;
+  const cs = obj.current_storage;
+  const currentStorageBytes = typeof cs === 'number' && Number.isFinite(cs) && cs >= 0 ? cs : null;
+  return { totalMonthlyRequests: v, currentStorageBytes };
 }
 
 export function quotaPct(used: number, cap: number): number {
@@ -129,6 +156,7 @@ export function parseInfoNumber(info: string, key: string): number | null {
 }
 
 /**
+ * @deprecated Đã chuyển sang Upstash Developer API v2 (`parseUpstashStats`). Giữ lại để không breaking change export cũ.
  * Cộng dồn có kẹp: cap = giây trôi × `maxPerSec`.
  *  - tăng ≤ cap: cộng delta; tăng > cap: BỎ mẫu (không cộng), đặt lại mốc, đếm bất thường;
  *  - giảm và `cur` ≤ cap: coi là server reset, cộng `cur`; giảm mà `cur` > cap: BỎ mẫu (hai lần INFO rơi vào hai bộ đếm lệch
@@ -201,5 +229,14 @@ export const UPSTASH_COUNTER_NOTE = 'Số lệnh là ước lượng cộng dồ
 export function scrubTelegramToken(s: string, token?: string): string {
   let out = s.replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot***');
   if (token && token.length >= 8) out = out.split(token).join('***');
+  return out;
+}
+
+/** Xoá token bot và các bí mật (API key, Basic auth, ...) khỏi một chuỗi lỗi bất kỳ. */
+export function scrubSecrets(s: string, secrets: (string | undefined)[] = []): string {
+  let out = scrubTelegramToken(s);
+  for (const secret of secrets) {
+    if (secret && secret.length >= 6) out = out.split(secret).join('***');
+  }
   return out;
 }
