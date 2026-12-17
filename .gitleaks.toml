@@ -61,4 +61,7 @@ regexes = [
   # apps/web/scripts/overflow-audit.mjs (ADR-271) — keyPrefix GIẢ của API mock khi đo bảng Khoá API
   # (đã xác minh 2026-10-30, chuỗi gõ tay, không phải khoá thật).
   '''whk_live_ab12cd34''',
+  # apps/hub-worker/test/quota-alert-job.spec.ts, libs/common/test/quota-alert.spec.ts (PR #34) — UPSTASH_API_KEY GIẢ để test
+  # khẳng định cảnh báo quota KHÔNG lộ khoá (đã xác minh 2026-12-17, chuỗi gõ tay, không phải khoá thật).
+  '''upstash-secret-api-key-999''',
 ]
