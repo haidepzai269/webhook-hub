@@ -103,6 +103,28 @@ describe('buildEventFlow — ánh xạ trạng thái DB → chặng', () => {
     expect(f.failedAt?.stage).toBe('normalized');
   });
 
+  it('raw ACCEPTED cũ hơn retention, không event (event đã bị dọn) → normalized skipped/event_expired, không open_dlq, không failed', () => {
+    const f = flow({ raw: raw({ normalizeProcessed: false }), event: null, now: at(8 * 86_400_000), eventRetentionDays: 7 });
+    const n = f.stages.find((s) => s.key === 'normalized')!;
+    expect(n.status).toBe('skipped');
+    expect(n.reason?.code).toBe('event_expired');
+    expect(n.title).toBe('Event đã hết hạn lưu giữ');
+    expect(n.actions ?? []).not.toContain('open_dlq');
+    expect(f.executionStatus).not.toBe('failed');
+    expect(f.failedAt).toBeNull();
+    expect(f.summary.slice(3).map((d) => d.status)).toEqual(['skipped', 'skipped', 'skipped']);
+  });
+
+  it('mặc định retention 7 ngày khi không truyền; trong retention quá 120s vẫn normalize_dlq đỏ', () => {
+    const old = flow({ raw: raw({ normalizeProcessed: false }), event: null, now: at(7 * 86_400_000) });
+    expect(old.stages.find((s) => s.key === 'normalized')?.reason?.code).toBe('event_expired');
+    const recent = flow({ raw: raw({ normalizeProcessed: false }), event: null, now: at(6 * 86_400_000), eventRetentionDays: 7 });
+    const n = recent.stages.find((s) => s.key === 'normalized')!;
+    expect(n.status).toBe('failed');
+    expect(n.reason?.code).toBe('normalize_dlq');
+    expect(n.actions).toEqual(['renormalize', 'open_dlq']);
+  });
+
   it('[UI:F1-04] ACCEPTED mới (< 120s) chưa có event → normalized in_progress, chặng sau pending', () => {
     const f = flow({ raw: raw({ normalizeProcessed: false }), event: null, now: at(3_000) });
     expect(statusOf(f, 'normalized')).toBe('in_progress');

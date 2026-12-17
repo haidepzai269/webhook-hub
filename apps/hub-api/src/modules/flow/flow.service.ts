@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { ORPHAN_MIN_AGE_SECONDS, PrismaService } from '@hub/database';
+import { eventRetentionDaysFromEnv, ORPHAN_MIN_AGE_SECONDS, PrismaService } from '@hub/database';
 import { RETRY_TIERS } from '@hub/messaging';
 import {
   buildEventFlow,
@@ -149,6 +149,7 @@ export class FlowService {
       cursor,
       limit: limit + 1,
       orphanMinAgeSeconds: ORPHAN_MIN_AGE_SECONDS,
+      eventRetentionSeconds: eventRetentionDaysFromEnv() * 86_400,
     });
     const page = rows.slice(0, limit);
     const items = page.map((r) => {
@@ -185,6 +186,7 @@ export class FlowService {
         now,
         retryTierTtlsMs: RETRY_TIER_TTLS_MS,
         orphanMinAgeSeconds: ORPHAN_MIN_AGE_SECONDS,
+        eventRetentionDays: eventRetentionDaysFromEnv(),
       });
       return {
         id: r.eventId ?? r.rawId,
@@ -219,7 +221,7 @@ export class FlowService {
     const [cfg, raws, norm, bySub, attempts, backlog] = await Promise.all([
       repo.findTopologyConfig(),
       repo.countRawBySource(since),
-      repo.normalizeStats(since, ORPHAN_MIN_AGE_SECONDS),
+      repo.normalizeStats(since, ORPHAN_MIN_AGE_SECONDS, eventRetentionDaysFromEnv() * 86_400),
       repo.countDeliveriesBySubscription(since),
       repo.attemptStatsByDestination(since),
       repo.backlogByDestination(since),
@@ -297,6 +299,7 @@ export class FlowService {
       now,
       retryTierTtlsMs: RETRY_TIER_TTLS_MS,
       orphanMinAgeSeconds: ORPHAN_MIN_AGE_SECONDS,
+      eventRetentionDays: eventRetentionDaysFromEnv(),
     };
     // QT7 (§5.1): event đã Dọn -> không hứa Replay (server sẽ 409 event_trimmed).
     const trimmedAt = (event as { trimmedAt?: Date | null } | null)?.trimmedAt ?? null;

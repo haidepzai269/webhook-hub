@@ -6,6 +6,7 @@
  * UI chỉ vẽ kết quả này — không tự ghép trạng thái ở client.
  */
 import {
+  DEFAULT_EVENT_RETENTION_DAYS,
   DEFAULT_ORPHAN_MIN_AGE_SECONDS,
   DEFAULT_RETRY_TIER_TTLS_MS,
   ExecutionStatus,
@@ -164,6 +165,8 @@ export interface EventFlowInput {
   /** TTL các tầng retry, tăng dần (RETRY_TIERS). Số lần thử tối đa = length + 1. */
   retryTierTtlsMs?: readonly number[];
   orphanMinAgeSeconds?: number;
+  /** `EVENT_RETENTION_DAYS` (caller lấy từ env). Raw ACCEPTED không event cũ hơn mốc này = event đã bị dọn, không phải mồ côi. Mặc định 7. */
+  eventRetentionDays?: number;
 }
 
 export interface EventFlow {
@@ -505,6 +508,7 @@ export function buildEventFlow(input: EventFlowInput): EventFlow {
   const now = (input.now ?? new Date()).getTime();
   const tiers = input.retryTierTtlsMs ?? DEFAULT_RETRY_TIER_TTLS_MS;
   const orphanAgeMs = (input.orphanMinAgeSeconds ?? DEFAULT_ORPHAN_MIN_AGE_SECONDS) * 1000;
+  const retentionMs = (input.eventRetentionDays ?? DEFAULT_EVENT_RETENTION_DAYS) * 86_400_000;
   const { raw, event } = input;
   const origin = ms(raw?.receivedAt ?? event?.receivedAt ?? null);
   const drafts: StageDraft[] = [];
@@ -654,6 +658,22 @@ export function buildEventFlow(input: EventFlowInput): EventFlow {
           endedAt: null,
           title: 'Adapter không sinh event',
           reason: reason('normalize_skipped'),
+        });
+        terminal = true;
+      } else if (age >= retentionMs) {
+        // Cleanup job xoá events + processed_messages sau retention nhưng GIỮ raw ACCEPTED làm bằng chứng:
+        // raw cũ hơn mốc này không có event là bình thường, không phải normalize hỏng. Không action: server
+        // (findOrphanRawEvents) cũng loại raw quá retention nên renormalize sẽ không xếp được gì.
+        drafts.push({
+          id: 'normalized',
+          key: 'normalized',
+          status: 'skipped',
+          startedAt: iso(raw.receivedAt),
+          endedAt: null,
+          title: 'Event đã hết hạn lưu giữ',
+          subtitle: 'raw event còn giữ làm bằng chứng',
+          reason: reason('event_expired'),
+          detail: { rawEventId: raw.id, ageSeconds: Math.round(age / 1000) },
         });
         terminal = true;
       } else if (age >= orphanAgeMs) {
