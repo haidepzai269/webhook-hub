@@ -8,7 +8,7 @@ export function KeepLongerSwitch({ checked, disabled, onChange }: { checked: boo
   const t = useT();
   return (
     <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs" title={t("page.storage.keep-longer.hint")}>
-      <Switch className="h-4 w-7 [&_[data-slot=switch-thumb]]:size-3 [&_[data-slot=switch-thumb]]:data-checked:translate-x-[14px]" checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      <Switch size="sm" checked={checked} disabled={disabled} onCheckedChange={onChange} />
       {t("page.storage.keep-longer")}
     </label>
   );

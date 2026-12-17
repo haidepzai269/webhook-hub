@@ -120,13 +120,13 @@ function AlertSettings() {
             </label>
           </div>
           {p.email && (
-            <p className="flex items-center gap-1.5 pl-12 text-muted-foreground text-xs">
+            <p className="flex items-center gap-1.5 pl-14 text-muted-foreground text-xs">
               <Mail className="size-3.5" />
               {t("page.settings.alerts.email-to", { email: p.email })}
             </p>
           )}
           {sw.reasonKey && (
-            <p className={`pl-12 text-xs ${toneTextClass("warn")}`}>
+            <p className={`pl-14 text-xs ${toneTextClass("warn")}`}>
               {t(sw.reasonKey, { email: p.email ?? "" })}
             </p>
           )}

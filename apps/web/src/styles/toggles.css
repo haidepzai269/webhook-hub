@@ -1,0 +1,148 @@
+/*
+ * ADR-273: giao diện checkbox + switch dùng chung (thay lớp Tailwind rải rác trong ui/checkbox.tsx, ui/switch.tsx).
+ * Hành vi/ARIA vẫn do Radix lo; CSS chỉ đọc `data-state` (checked | unchecked | indeterminate) —
+ * KHÔNG dùng `data-checked:` (đó là thuộc tính của Base UI, Radix không phát ra => bug ô tick trắng trơn).
+ * Màu chỉ lấy từ biến theme (--primary, --input, --background, --ring...) nên đúng ở sáng/tối và mọi preset.
+ * Giảm chuyển động: tắt transition.
+ */
+
+/* ---------- Checkbox: ô rỗng có viền; chọn = khối chéo trượt vào tô đầy ô (không dấu tick) ---------- */
+.wh-check {
+  --wh-check-size: 1.125rem;
+  --wh-check-border: color-mix(in oklab, var(--foreground) 45%, var(--background));
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--wh-check-size);
+  height: var(--wh-check-size);
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+  background: transparent;
+  border: 1.5px solid var(--wh-check-border);
+  border-radius: 0.3125rem;
+  outline: none;
+  transition: border-color 300ms ease;
+}
+
+.wh-check-slide {
+  position: absolute;
+  width: 200%;
+  height: 200%;
+  top: -173%;
+  left: -173%;
+  background-color: var(--primary);
+  transform: rotate(45deg);
+  transition: top 300ms ease, left 300ms ease;
+  pointer-events: none;
+}
+
+.wh-check[data-state="checked"] {
+  border-color: var(--primary);
+}
+
+.wh-check[data-state="checked"] .wh-check-slide {
+  top: -33%;
+  left: -33%;
+}
+
+/* indeterminate: khối trượt dừng giữa chừng (phủ ~nửa ô theo đường chéo), không dấu tick */
+.wh-check[data-state="indeterminate"] {
+  border-color: var(--primary);
+}
+
+.wh-check[data-state="indeterminate"] .wh-check-slide {
+  top: -113%;
+  left: -113%;
+}
+
+.wh-check:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.wh-check[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+
+.wh-check:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* ---------- Switch: nét path vẽ lại (hình capsule + 2 vòng) ---------- */
+.wh-switch {
+  --a: 0.5s ease-out;
+  --wh-sw-track: color-mix(in oklab, var(--muted-foreground) 55%, var(--background));
+  --wh-sw-knob: var(--background);
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  box-sizing: content-box;
+  height: 2em;
+  aspect-ratio: 212.4992 / 84.4688;
+  padding: 0;
+  /* mẫu gốc dùng box-shadow 0.66em tràn ra ngoài: bù bằng margin để không đè phần tử kề */
+  margin: 0.66em;
+  border: 0;
+  border-radius: 2em;
+  cursor: pointer;
+  color: var(--wh-sw-knob);
+  background-color: var(--wh-sw-track);
+  box-shadow: 0 0 0 0.66em var(--wh-sw-track);
+  outline: none;
+  font-size: 7px; /* md: cao 14px, rộng ~35px (+ viền bù ~4.6px mỗi phía) */
+  transition: background-color var(--a), box-shadow var(--a), color var(--a);
+}
+
+.wh-switch[data-size="sm"] {
+  font-size: 5.5px;
+}
+
+.wh-switch svg {
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wh-switch svg path {
+  stroke-width: 16;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 136 224;
+  transform-origin: center;
+  transition: all var(--a), 0s transform;
+}
+
+.wh-switch[data-state="checked"] {
+  --wh-sw-track: var(--primary);
+  --wh-sw-knob: var(--primary-foreground);
+}
+
+.wh-switch[data-state="checked"] svg path {
+  stroke-dashoffset: 180;
+  transform: scaleY(-1);
+}
+
+.wh-switch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: calc(0.66em + 2px);
+}
+
+.wh-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wh-check,
+  .wh-check-slide,
+  .wh-switch,
+  .wh-switch svg path {
+    transition: none !important;
+  }
+}
