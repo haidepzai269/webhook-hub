@@ -1,0 +1,7 @@
+# ADR-275 — Bảng tên vai trò: admin, tài khoản, owner, developer, viewer; giữ operator trong code (2026-12-17)
+
+**Vấn đề:** Tài liệu dùng lẫn "operator", "người vận hành", "owner", "admin" cho các tầng quyền khác nhau; dễ hiểu `operator` là chủ doanh nghiệp/khách hàng, trong khi `users.is_operator` là chủ HUB. Hub cũng chưa có workspace/tổ chức: mỗi project mời thành viên riêng, nên "owner" chỉ có nghĩa trong MỘT project.
+
+**Chọn:** Thứ bậc gọi tên (chỉ đặt tên, không đổi hành vi): **admin** (= operator, `users.is_operator`; thấy mọi project (trang quản lý tài khoản cho admin là việc kế tiếp, chưa có), được coi như owner khi không là thành viên — `viaOperator`, mỗi lần vào ghi audit `operator.access`) → **tài khoản** (một user đăng nhập Gmail, có thể là owner của nhiều project, chỉ thấy project mình là thành viên) → **owner** (chủ MỘT project) → **developer** / **viewer** (bó scope ở `libs/common/src/auth/roles.ts`). Giữ nguyên `isOperator` / `OperatorGuard` / `operator.access` / `operator_required` trong code, log, audit, mã lỗi và biến môi trường `OPERATOR_*`; tài liệu viết "admin (operator)" ở lần đầu mỗi mục.
+
+**Đánh đổi:** Đổi tên trong code sẽ vỡ audit log cũ, mã lỗi công khai (`operator_required`) và env đã deploy, nên chỉ thống nhất ở tầng chữ. Chưa có workspace/tổ chức chung nhiều người: một người quản nhiều project phải được mời vào từng project; thêm tầng workspace là việc sau, nếu cần.
