@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v3.json
+# V3: KHÔNG có reviews.path_instructions / reviews.instructions. Hướng dẫn review nằm ở
+# .coderabbit/instructions/*.md (xem README-coordinator ở báo cáo). CLAUDE.md được đọc tự động (code_guidelines).
+version: 3
+language: vi
+inheritance: true
+
+reviews:
+  behavior:
+    profile: chill   # ít nhiễu; đổi 'quiet' nếu vẫn ồn
+    path_filters:
+      - "!**/node_modules/**"
+      - "!**/.next/**"
+      - "!**/dist/**"
+      - "!**/coverage/**"
+      - "!_bmad/**"
+      - "!_bmad-output/**"
+      - "!.claude/**"
+      - "!.agents/**"
+      - "!**/package-lock.json"
+      - "!**/pnpm-lock.yaml"
+      - "!**/yarn.lock"
+      - "!**/*.tsbuildinfo"
+      - "!**/*.generated.*"
+      - "!**/generated/**"
+      - "!**/*.min.js"
+      - "!**/*.{png,jpg,jpeg,gif,webp,ico,svg,pdf}"
+    code_guidelines:
+      enabled: true
+      filePatterns:
+        - "CLAUDE.md"
+        - "docs/ARCHITECTURE.md"
+        - "docs/EVENT-CATALOG.md"
+    merge_risk_instructions: |
+      Rủi ro cao: đổi thứ tự ingest (COMMIT -> Redis SET NX -> ACK), idempotency, verify chữ ký,
+      migration/RLS/tenant_id, topology RabbitMQ, outbox relay. Rủi ro thấp: docs, test, UI thuần hiển thị.
+    security_risk_instructions: |
+      hub-api nhận webhook công khai (qua tunnel) và xác thực bằng chữ ký HMAC trên body_raw. Cô lập
+      đa tenant dựa vào tenant_id + RLS + TenantScopedRepository. Credentials provider lưu mã hoá theo project.
+  auto_review:
+    enabled: true
+    drafts: false
+    incremental_review: true
+    pause_after_reviewed_commits: 5
+    base_branches: []   # nhánh mặc định (master) luôn được review; chỉ thêm nhánh khác nếu cần
+  output:
+    summary:
+      placement: description
+    walkthrough:
+      collapse: true
+  tools:
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+    gitleaks:
+      enabled: true
