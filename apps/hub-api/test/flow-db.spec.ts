@@ -209,6 +209,33 @@ describeDb('flow API (Postgres, SPEC-event-flow-ui)', () => {
     expect((byId.get(ids.rawOrphan) as any).status).toBe('failed');
   });
 
+  it('raw ACCEPTED 8 ngày không event (event đã bị dọn, ADR-272) → bucket succeeded, KHÔNG ở failed/in_progress; hành trình skipped/event_expired', async () => {
+    const old = await raw.rawEvent.create({
+      data: {
+        sourceId: ids.source,
+        idempotencyKey: `flow:${run}:expired`,
+        headers: {},
+        body: {},
+        bodyRaw: Buffer.from('{}'),
+        signatureValid: true,
+        receivedAt: new Date(Date.now() - 8 * 86_400_000),
+      },
+    });
+    try {
+      const from = new Date(Date.now() - 30 * 86_400_000).toISOString();
+      const idsOf = async (status: string) => ((await controller.listExecutions(tenant, { status, from, limit: '50' })) as any).items.map((i: any) => i.id);
+      expect(await idsOf('succeeded')).toContain(old.id);
+      expect(await idsOf('failed')).not.toContain(old.id);
+      expect(await idsOf('in_progress')).not.toContain(old.id);
+      const f: any = await controller.getEventFlow(tenant, old.id);
+      const n = f.stages.find((s: any) => s.key === 'normalized');
+      expect(n.status).toBe('skipped');
+      expect(n.reason.code).toBe('event_expired');
+    } finally {
+      await raw.rawEvent.delete({ where: { id: old.id } });
+    }
+  });
+
   it('[UI:F4-02] bộ lọc status ở SQL khớp đúng executionStatus của buildEventFlow; lọc type/destination/source', async () => {
     const all: any = await controller.listExecutions(tenant, {});
     for (const st of ['failed', 'in_progress', 'succeeded', 'rejected']) {

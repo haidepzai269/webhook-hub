@@ -1065,7 +1065,7 @@ export class TenantScopedRepository {
     const where = Prisma.sql`
       s.tenant_id = ${this.tenantId}::uuid AND r.status = 'ACCEPTED'
       AND r.received_at < now() - make_interval(secs => ${olderThan}::double precision)
-      AND r.received_at >= now() - make_interval(secs => ${maxAge}::double precision)
+      AND r.received_at > now() - make_interval(secs => ${maxAge}::double precision)
       AND NOT EXISTS (SELECT 1 FROM hub.events e WHERE e.raw_event_id = r.id)
       AND NOT EXISTS (SELECT 1 FROM hub.processed_messages p WHERE p.consumer = 'normalize' AND p.message_id = r.id::text)
       -- Review QT-S2 R2 N1: raw đã "Dọn" (body rỗng, user đã xác nhận mức Cao) KHÔNG còn là ứng viên chuẩn hoá lại — không

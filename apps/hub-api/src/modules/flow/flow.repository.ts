@@ -95,18 +95,21 @@ export class FlowScopedRepository extends TenantScopedRepository {
       evConds.push(c);
     }
     const orphanSecs = f.orphanMinAgeSeconds;
+    const retentionSecs = f.eventRetentionSeconds ?? 7 * 86_400;
     const status: Record<string, Prisma.Sql> = {
       rejected: Prisma.sql`j.raw_status = 'REJECTED'`,
       failed: Prisma.sql`j.raw_status IS DISTINCT FROM 'REJECTED' AND (
           COALESCE(dl.n_dead, 0) > 0
           OR (j.event_id IS NULL AND j.raw_status = 'ACCEPTED' AND NOT j.processed AND NOT j.raw_trimmed
-              AND j.x_at < now() - make_interval(secs => ${orphanSecs}::double precision)))`,
+              AND j.x_at < now() - make_interval(secs => ${orphanSecs}::double precision)
+              AND j.x_at > now() - make_interval(secs => ${retentionSecs}::double precision)))`,
       in_progress: Prisma.sql`j.raw_status IS DISTINCT FROM 'REJECTED' AND COALESCE(dl.n_dead, 0) = 0 AND (
           COALESCE(dl.n_active, 0) > 0
           OR (j.event_id IS NULL AND j.raw_status = 'ACCEPTED' AND NOT j.processed AND NOT j.raw_trimmed
               AND j.x_at >= now() - make_interval(secs => ${orphanSecs}::double precision)))`,
       succeeded: Prisma.sql`j.raw_status IS DISTINCT FROM 'REJECTED' AND COALESCE(dl.n_dead, 0) = 0
-          AND COALESCE(dl.n_active, 0) = 0 AND (j.event_id IS NOT NULL OR j.processed)`,
+          AND COALESCE(dl.n_active, 0) = 0 AND (j.event_id IS NOT NULL OR j.processed
+          OR (j.raw_status = 'ACCEPTED' AND j.x_at <= now() - make_interval(secs => ${retentionSecs}::double precision)))`,
     };
     const statusCond = f.status ? Prisma.sql`AND ${status[f.status]}` : Prisma.empty;
     // "Ẩn request kiểm tra" chỉ ẩn probe ĐÚNG thiết kế: cờ events.probe VÀ không có delivery nào (cùng quy tắc
@@ -198,7 +201,7 @@ export class FlowScopedRepository extends TenantScopedRepository {
       GROUP BY 1, 2`);
   }
 
-  async normalizeStats(since: Date, orphanMinAgeSeconds: number) {
+  async normalizeStats(since: Date, orphanMinAgeSeconds: number, eventRetentionSeconds = 7 * 86_400) {
     const [ev] = await this.db.$queryRaw<{ events: number; unmapped: number; p50: number | null; p95: number | null }[]>(Prisma.sql`
       SELECT count(*)::int AS events, count(*) FILTER (WHERE NOT e.normalized)::int AS unmapped,
              percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM fd.at - r.received_at) * 1000) AS p50,
@@ -212,6 +215,7 @@ export class FlowScopedRepository extends TenantScopedRepository {
              count(*) FILTER (WHERE r.received_at >= now() - make_interval(secs => ${orphanMinAgeSeconds}::double precision))::int AS pending
       FROM hub.raw_events r JOIN hub.sources s ON s.id = r.source_id
       WHERE s.tenant_id = ${this.tenantId}::uuid AND r.status = 'ACCEPTED' AND r.received_at >= ${since} AND r.trimmed_at IS NULL
+        AND r.received_at > now() - make_interval(secs => ${eventRetentionSeconds}::double precision)
         AND NOT EXISTS (SELECT 1 FROM hub.events e WHERE e.raw_event_id = r.id)
         AND NOT EXISTS (SELECT 1 FROM hub.processed_messages p WHERE p.consumer = 'normalize' AND p.message_id = r.id::text)`);
     return { ...ev, ...orph };
@@ -321,6 +325,8 @@ export interface ExecutionFilter {
   cursor?: { at: string; key: string };
   limit: number;
   orphanMinAgeSeconds: number;
+  /** Raw cũ hơn mốc này đã mất event do cleanup (giữ raw làm bằng chứng) — không tính là mồ côi lỗi. Mặc định 7 ngày. */
+  eventRetentionSeconds?: number;
 }
 
 export interface ExecutionRow {

@@ -54,6 +54,7 @@ export const REASON_CODES = {
   rate_limited: 'Vượt tần suất cho phép',
   schema_mismatch: 'Dữ liệu sai khuôn kiểu chuẩn (lỗi vĩnh viễn)',
   normalize_dlq: 'Normalize thất bại — raw event mồ côi, nằm trong DLQ normalize',
+  event_expired: 'Event đã hết hạn lưu giữ — job dọn dẹp đã xoá event; raw event được giữ làm bằng chứng (không phải lỗi normalize)',
   normalize_skipped: 'Adapter không sinh event nào từ raw event này',
   unmapped_type: 'Kiểu chưa ánh xạ vào catalog — data giữ nguyên dạng { raw }',
   no_subscription: 'Không có subscription nào khớp kiểu sự kiện',
@@ -163,6 +164,8 @@ export const DEFAULT_RETRY_TIER_TTLS_MS: readonly number[] = [10_000, 60_000, 30
 
 /** Raw event ACCEPTED phải "nguội" bao lâu mới tính là mồ côi (khớp ORPHAN_MIN_AGE_SECONDS). */
 export const DEFAULT_ORPHAN_MIN_AGE_SECONDS = 120;
+/** Khớp `EVENT_RETENTION_DAYS` mặc định của cleanup job — raw ACCEPTED cũ hơn mốc này đã mất event do dọn dẹp, không phải mồ côi. */
+export const DEFAULT_EVENT_RETENTION_DAYS = 7;
 
 /** Không bao giờ trả body lớn hơn mức này ra UI (SPEC §3). */
 export const FLOW_BODY_MAX_BYTES = 16 * 1024;
