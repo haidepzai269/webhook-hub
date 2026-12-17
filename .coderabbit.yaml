@@ -20,7 +20,6 @@ reviews:
       - "!**/package-lock.json"
       - "!**/pnpm-lock.yaml"
       - "!**/yarn.lock"
-      - "!docs/adr/README.md"
       - "!**/*.tsbuildinfo"
       - "!**/*.generated.*"
       - "!**/generated/**"
