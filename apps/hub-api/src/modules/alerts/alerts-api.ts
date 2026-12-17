@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { ALERT_RULE_CODES, ALERT_RULES, AlertRuleCode, alertTitleKey, ownerVisibleRules, ruleAudience, ALERT_EMAIL_HOURLY_CAP, DEFAULT_EMAIL_RULES, logger, MailSender, maskEmail, sampleAlertEmail } from '@hub/common';
+import { ALERT_RULE_CODES, ALERT_RULES, AlertRuleCode, alertTitleKey, ownerVisibleRules, ruleAudience, ALERT_EMAIL_HOURLY_CAP, DEFAULT_EMAIL_RULES, logger, MailError, MailFailureCause, MailSender, maskEmail, sampleAlertEmail } from '@hub/common';
 import { AlertPreferencesInput, OperatorAlertRow, PrismaService } from '@hub/database';
 import { hubError } from '../errors/hub-error';
 import { assertFlatQuery, badParam, isUuid, parseEnumParam, parsePageCursor, parseUuidParam } from '../api/list-params';
@@ -347,6 +347,25 @@ export const TEST_EMAIL_PER_HOUR = 3;
 export const TEST_EMAIL_AUDIT_ACTION = 'alert_preferences.test_email';
 const HOUR_MS = 3_600_000;
 
+/** Lỗi `mail.send` -> nguyên nhân phân loại + câu tiếng Việt cố định (không chép message/body gốc). Driver không phải gmail -> mail_unknown. */
+export function classifyMailFailure(err: unknown): { cause: MailFailureCause; detail: string } {
+  const code = err instanceof MailError ? err.code : undefined;
+  switch (code) {
+    case 'oauth_invalid_grant':
+      return { cause: 'mail_oauth_expired', detail: 'Token Gmail của hub đã hết hạn hoặc bị thu hồi (invalid_grant) — lấy GOOGLE_REFRESH_TOKEN mới theo docs/DEPLOYMENT.md mục "Lấy GOOGLE_REFRESH_TOKEN".' };
+    case 'oauth_failed':
+      return { cause: 'mail_oauth_failed', detail: 'Hub không đổi được token Gmail — kiểm tra GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REFRESH_TOKEN.' };
+    case 'send_http': {
+      const st = err instanceof MailError && typeof err.status === 'number' ? ` (HTTP ${err.status})` : '';
+      return { cause: 'mail_provider_rejected', detail: `Gmail từ chối yêu cầu gửi thư${st} — kiểm tra tài khoản gửi, hạn mức và MAIL_FROM.` };
+    }
+    case 'timeout':
+      return { cause: 'mail_timeout', detail: 'Gmail không phản hồi kịp (quá thời gian chờ) — thử lại sau.' };
+    default:
+      return { cause: 'mail_unknown', detail: 'Không gửi được email thử — kiểm tra cấu hình MAIL_DRIVER của hub và log máy chủ (requestId).' };
+  }
+}
+
 /**
  * Gửi một thư mẫu (cảnh báo giả định, gắn nhãn [THỬ]) tới email ĐÃ XÁC MINH của chính người gọi, theo `users.locale`.
  * Suất được giữ TRƯỚC khi gửi (khoá dòng users + đếm + ghi audit trong một transaction) — gửi lỗi vẫn tốn suất, để nút
@@ -379,7 +398,8 @@ export async function sendTestAlertEmail(
     await mail.send({ to: user.email, ...msg });
   } catch (err: any) {
     logger.warn({ err: err?.message, to: maskEmail(user.email) }, 'Gửi email cảnh báo thử lỗi');
-    throw hubError('service_unavailable', {}, 'Không gửi được email thử — kiểm tra cấu hình MAIL_DRIVER của hub.');
+    const { cause, detail } = classifyMailFailure(err);
+    throw hubError('service_unavailable', { cause }, detail);
   }
   return { sent: true, to: user.email, remaining: Math.max(0, TEST_EMAIL_PER_HOUR - slot.used) };
 }

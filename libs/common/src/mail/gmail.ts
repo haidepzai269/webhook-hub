@@ -11,6 +11,33 @@ export const GMAIL_SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/me
 const TIMEOUT_MS = 10_000;
 const EARLY_REFRESH_MS = 60_000;
 
+/**
+ * Lỗi gửi thư có PHÂN LOẠI (không phải so khớp chuỗi): `code` là enum đóng, `status` là HTTP status của Google (nếu có).
+ * Message giữ nguyên như trước và không chứa token/body/địa chỉ.
+ */
+export type MailErrorCode = 'oauth_invalid_grant' | 'oauth_failed' | 'send_http' | 'timeout';
+export class MailError extends Error {
+  constructor(
+    readonly code: MailErrorCode,
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = 'MailError';
+  }
+}
+
+const isTimeout = (e: unknown) => ['TimeoutError', 'AbortError'].includes((e as { name?: string } | null)?.name ?? '');
+/** fetch hết hạn (AbortSignal.timeout) -> MailError('timeout'); lỗi khác giữ nguyên. */
+async function withTimeoutCode<T>(p: Promise<T>): Promise<T> {
+  try {
+    return await p;
+  } catch (e) {
+    if (isTimeout(e)) throw new MailError('timeout', 'Gmail: quá thời gian chờ');
+    throw e;
+  }
+}
+
 export interface GmailConfig {
   clientId: string;
   clientSecret: string;
@@ -153,21 +180,21 @@ export class GmailSender implements MailSender {
       client_secret: this.cfg.clientSecret,
       refresh_token: this.cfg.refreshToken,
     });
-    const res = await this.fetchImpl(GMAIL_TOKEN_URL, {
+    const res = await withTimeoutCode(this.fetchImpl(GMAIL_TOKEN_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
       signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    }));
     const data = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string };
     if (!res.ok || !data.access_token) {
       if (data.error === 'invalid_grant') {
         logger.error(
           'Gmail: GOOGLE_REFRESH_TOKEN đã bị thu hồi hoặc hết hạn (invalid_grant) — lấy refresh token mới theo DEPLOYMENT.md §9 "Lấy GOOGLE_REFRESH_TOKEN" (app OAuth phải ở trạng thái In production, nếu không token Gmail hết hạn sau 7 ngày)',
         );
-        throw new Error('Gmail OAuth: invalid_grant (refresh token bị thu hồi/hết hạn)');
+        throw new MailError('oauth_invalid_grant', 'Gmail OAuth: invalid_grant (refresh token bị thu hồi/hết hạn)', res.status);
       }
-      throw new Error(`Gmail OAuth: đổi refresh token thất bại HTTP ${res.status}${data.error ? ` (${data.error})` : ''}`);
+      throw new MailError('oauth_failed', `Gmail OAuth: đổi refresh token thất bại HTTP ${res.status}${data.error ? ` (${data.error})` : ''}`, res.status);
     }
     const ttl = Number.isFinite(data.expires_in) ? Number(data.expires_in) : 3600;
     this.token = { value: data.access_token, expiresAt: this.now() + ttl * 1000 };
@@ -177,19 +204,21 @@ export class GmailSender implements MailSender {
   async send(m: MailMessage): Promise<void> {
     const raw = base64url(buildMimeMessage(this.cfg.from, m)); // ném TRƯỚC khi gọi mạng nếu header bẩn
     const post = (token: string) =>
-      this.fetchImpl(GMAIL_SEND_URL, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ raw }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
+      withTimeoutCode(
+        this.fetchImpl(GMAIL_SEND_URL, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ raw }),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        }),
+      );
     let res = await post(await this.accessToken());
     if (res.status === 401) res = await post(await this.accessToken(true)); // token bị thu hồi sớm: làm mới MỘT lần
     if (!res.ok) {
       // G-3: KHÔNG chép body lỗi (có thể chứa header/địa chỉ người nhận) — chỉ status + mã lỗi của Google.
       const err = ((await res.json().catch(() => ({}))) as { error?: { status?: unknown; errors?: { reason?: unknown }[] } }).error;
       const code = [err?.status, err?.errors?.[0]?.reason].filter((x): x is string => typeof x === 'string' && /^[A-Za-z_]{1,64}$/.test(x)).join('/');
-      throw new Error(`Gmail send trả HTTP ${res.status}${code ? ` (${code})` : ''}`);
+      throw new MailError('send_http', `Gmail send trả HTTP ${res.status}${code ? ` (${code})` : ''}`, res.status);
     }
   }
 }

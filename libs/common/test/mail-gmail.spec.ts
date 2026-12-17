@@ -1,4 +1,4 @@
-import { createMailSender, GmailSender, buildMimeMessage, base64url, encodeHeaderWord, mailConfigProblems, logger } from '@hub/common';
+import { createMailSender, MailError, GmailSender, buildMimeMessage, base64url, encodeHeaderWord, mailConfigProblems, logger } from '@hub/common';
 
 /** ADR-124: MAIL_DRIVER=gmail — Gmail API qua HTTPS + OAuth2. HTTP luôn là fetch GIẢ, không bao giờ gọi Google thật. */
 const CFG = { clientId: 'cid.apps.googleusercontent.com', clientSecret: 'GOCSPX-secret', refreshToken: '1//refresh-token-bi-mat', from: 'Webhook Hub <hub.test@gmail.com>' };
@@ -69,6 +69,22 @@ describe('MAIL_DRIVER=gmail (Gmail API + OAuth2, ADR-124)', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('[AU:GM3b] lỗi có cấu trúc: oauth_invalid_grant / oauth_failed / send_http (kèm status) / timeout; message không lộ secret', async () => {
+    const grab = async (p: Promise<unknown>) => p.then(() => null, (e) => e as MailError);
+    const e1 = await grab(new GmailSender(CFG, fakeGoogle({ tokenError: 'invalid_grant' }).fetchImpl).send(MSG));
+    expect(e1).toBeInstanceOf(MailError);
+    expect(e1).toMatchObject({ code: 'oauth_invalid_grant', status: 400 });
+    const e2 = await grab(new GmailSender(CFG, fakeGoogle({ tokenError: 'invalid_client' }).fetchImpl).send(MSG));
+    expect(e2).toMatchObject({ code: 'oauth_failed', status: 400 });
+    const e3 = await grab(new GmailSender(CFG, fakeGoogle({ sendStatuses: [403] }).fetchImpl).send(MSG));
+    expect(e3).toMatchObject({ code: 'send_http', status: 403 });
+    for (const e of [e1, e2, e3]) for (const secret of [CFG.refreshToken, CFG.clientSecret, MSG.to]) expect(e!.message).not.toContain(secret);
+    const timeoutFetch = (async () => {
+      throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    }) as unknown as typeof fetch;
+    expect(await grab(new GmailSender(CFG, timeoutFetch).send(MSG))).toMatchObject({ code: 'timeout' });
   });
 
   it('[AU:GM4] (phần a) raw = base64url của thư RFC 2822 multipart/alternative: Subject tiếng Việt là encoded-word UTF-8, text + html giải mã ra đúng', async () => {

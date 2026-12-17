@@ -1,7 +1,7 @@
 import { ArgumentsHost, Catch, HttpException } from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import type { Response } from 'express';
-import { ERROR_CATALOG, HubErrorCode, codeForStatus, docsUrlFor, isHubErrorCode, logger, reportUnexpected } from '@hub/common';
+import { ERROR_CATALOG, HubErrorCode, codeForStatus, docsUrlFor, isHubErrorCode, isMailFailureCause, logger, reportUnexpected } from '@hub/common';
 import { classifyInfraError } from '@hub/database';
 import { RequestWithId, ensureRequestId, isDevFacingPath } from './request-id';
 
@@ -98,8 +98,12 @@ export function toErrorBody(exception: unknown, requestId: string): { status: nu
   const def = ERROR_CATALOG[code] as { message: string; params?: readonly string[]; fix: (p: Record<string, unknown>) => string };
   const params: Record<string, unknown> = {};
   for (const k of def.params ?? []) if (raw[k] !== undefined) params[k] = raw[k];
+  // `cause` (503 gửi email thử): chỉ giá trị thuộc enum đóng MAIL_CAUSE_FIX mới ra body, và chỉ khi có cause hợp lệ mới
+  // giữ `detail` ở 503 (câu tiếng Việt cố định do hub viết, không chứa dữ liệu nhạy cảm).
+  if (!isMailFailureCause(params.cause)) delete params.cause;
+  const mailCause = status === 503 && code === 'service_unavailable' && params.cause !== undefined;
   const msg = Array.isArray(raw.message) ? raw.message.join('; ') : raw.message;
-  const detail = (status < 500 || catalog5xx) && code !== 'not_found' && typeof msg === 'string' && msg.length > 0 ? msg.slice(0, 500) : undefined;
+  const detail = (status < 500 || catalog5xx || mailCause) && code !== 'not_found' && typeof msg === 'string' && msg.length > 0 ? msg.slice(0, 500) : undefined;
   const body: ErrorBody = {
     error: code,
     message: def.message,

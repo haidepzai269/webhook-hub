@@ -17,6 +17,20 @@ export interface ErrorDef {
 
 const s = (v: unknown, fallback: string) => (typeof v === 'string' && v.length > 0 && v.length <= 200 ? v : fallback);
 
+/**
+ * Nguyên nhân PHÂN LOẠI của lỗi gửi email thử (503 `service_unavailable` + `cause`). Enum đóng — filter chỉ cho qua
+ * giá trị trong bảng này; không bao giờ mang token/body Google/địa chỉ người nhận. Endpoint chỉ operator gọi được.
+ */
+export const MAIL_CAUSE_FIX = {
+  mail_oauth_expired: 'The hub mail OAuth refresh token (GOOGLE_REFRESH_TOKEN) was revoked or expired (invalid_grant). The hub operator must issue a new one (docs/DEPLOYMENT.md, "Lấy GOOGLE_REFRESH_TOKEN"); retrying will not help.',
+  mail_oauth_failed: 'The hub could not exchange its mail OAuth credentials for an access token. The hub operator should check GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REFRESH_TOKEN.',
+  mail_provider_rejected: 'The mail provider rejected the send request (HTTP status in detail). The hub operator should check the mail account, quota and MAIL_FROM.',
+  mail_timeout: 'The mail provider did not answer in time. Retry later; if it persists, the hub operator should check connectivity to the mail provider.',
+  mail_unknown: 'The hub could not send the email. The hub operator should check MAIL_DRIVER and the server log (requestId).',
+} as const;
+export type MailFailureCause = keyof typeof MAIL_CAUSE_FIX;
+export const isMailFailureCause = (c: unknown): c is MailFailureCause => typeof c === 'string' && Object.prototype.hasOwnProperty.call(MAIL_CAUSE_FIX, c);
+
 export const ERROR_CATALOG = {
   // ---- xác thực / quyền ----
   invalid_api_key: {
@@ -357,8 +371,8 @@ export const ERROR_CATALOG = {
   service_unavailable: {
     status: 503,
     message: 'The service is temporarily unavailable.',
-    params: ['retryAfter'],
-    fix: (p) => (Number.isFinite(p.retryAfter) ? `Retry in ${p.retryAfter}s (with backoff). If it persists, send the requestId to the hub admin.` : 'Retry with backoff. If it persists, send the requestId to the hub admin.'),
+    params: ['retryAfter', 'cause'],
+    fix: (p) => (typeof p.cause === 'string' && p.cause in MAIL_CAUSE_FIX ? MAIL_CAUSE_FIX[p.cause as MailFailureCause] : Number.isFinite(p.retryAfter) ? `Retry in ${p.retryAfter}s (with backoff). If it persists, send the requestId to the hub admin.` : 'Retry with backoff. If it persists, send the requestId to the hub admin.'),
   },
 } as const satisfies Record<string, ErrorDef>;
 
