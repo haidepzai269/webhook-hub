@@ -632,9 +632,17 @@ Cho phép dải private **chỉ** khi `NODE_ENV=development` (sink/echo trong m�
 
 ### 7.4. Hệ thống
 
+**Bảng tên vai trò (ADR-275)** — thứ bậc: **admin** → **tài khoản** → **owner** (một project) → **developer/viewer**.
+- **admin** = operator = chủ hub (`users.is_operator`): thấy mọi project (trang quản lý tài khoản cho admin là việc kế tiếp, chưa có); vào project mình không là thành viên thì
+  được coi như owner (`viaOperator`, `resolveProjectScope`) và MỖI request ghi audit `operator.access`. Route chỉ admin: `OperatorGuard` (403 `operator_required`).
+- **tài khoản** = một user đăng nhập (Gmail/GitHub), có thể là owner của nhiều project; chỉ thấy project mình là thành viên.
+- **owner** = chủ MỘT project (`project_members.role`); **developer**, **viewer** = bó scope ở `libs/common/src/auth/roles.ts`.
+- Giới hạn: chưa có workspace/tổ chức chung nhiều người — mỗi project mời thành viên riêng; owner chỉ có nghĩa trong project đó.
+- Code/log/mã lỗi vẫn dùng `operator` (`isOperator`, `operator.access`, `operator_required`); doc dùng "admin (operator)".
+
 - Secret nguồn/đích **AES-256-GCM** trước khi vào DB; master key trong biến môi trường, **không commit**.
 - Dashboard (SPEC-auth, ADR-056/057/103): **đăng ký + đăng nhập** người dùng thật (`hub.users`), thành viên project
-  theo role (`project_members`), operator kế thừa admin env cũ (`OPERATOR_EMAIL`). Access JWT 15 phút trong cookie
+  theo role (`project_members`), **admin** (= operator, `users.is_operator`, chủ HUB — không phải chủ doanh nghiệp) kế thừa admin env cũ (`OPERATOR_EMAIL`). Access JWT 15 phút trong cookie
   `__Host-hub_at` (HttpOnly, Secure, SameSite=Lax), refresh token **xoay vòng** trong cookie `__Host-hub_rt` — Postgres
   chỉ giữ sha256, dùng lại sau > 5 giây thì thu hồi cả family. CSRF double-submit **ký theo session**. Mỗi request
   console kiểm session còn sống bằng MỘT truy vấn khoá chính (thu hồi có hiệu lực ngay, không Redis). Mật khẩu bcrypt
