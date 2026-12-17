@@ -550,6 +550,17 @@ curl -si -X POST "$API/api/v1/sources/$SID/connection/retry?projectId=$PID" -b c
 
 **503.** Hub tạm thời không phục vụ được (phụ thuộc đang hỏng, đang khởi động).
 **Sửa:** thử lại có backoff; lặp lại thì gửi `requestId` cho admin.
+
+**Ngoại lệ có `cause` (ADR-274):** `POST /api/v1/me/alert-preferences/test-email` (chỉ operator) khi gửi thư lỗi vẫn trả 503 `service_unavailable`
+nhưng kèm `cause` (enum đóng) và `detail` tiếng Việt cố định — không bao giờ có token, body lỗi của Google hay địa chỉ người nhận (chi tiết gốc chỉ ở log, theo `requestId`):
+
+| `cause` | Nghĩa | Việc cần làm |
+|---|---|---|
+| `mail_oauth_expired` | `GOOGLE_REFRESH_TOKEN` bị thu hồi/hết hạn (`invalid_grant`) | lấy token mới, DEPLOYMENT.md "Lấy GOOGLE_REFRESH_TOKEN"; thử lại không giúp |
+| `mail_oauth_failed` | đổi refresh token ra access token thất bại (lý do khác) | kiểm `GOOGLE_CLIENT_ID/SECRET/REFRESH_TOKEN` |
+| `mail_provider_rejected` | Gmail trả HTTP 4xx/5xx khi gửi (status nằm trong `detail`) | kiểm tài khoản gửi, hạn mức, `MAIL_FROM` |
+| `mail_timeout` | Gmail không phản hồi trong 10 s | thử lại sau |
+| `mail_unknown` | driver khác (resend/log/capture) hoặc lỗi không phân loại được | xem log máy chủ theo `requestId` |
 ```bash
 curl -si $API/v1/p/cafe/me -H "Authorization: Bearer $KEY"
 ```

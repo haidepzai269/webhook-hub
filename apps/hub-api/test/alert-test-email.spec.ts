@@ -1,4 +1,5 @@
 import { sendTestAlertEmail, TEST_EMAIL_AUDIT_ACTION, TEST_EMAIL_PER_HOUR } from '../src/modules/alerts/alerts-api';
+import { MailError } from '@hub/common';
 import { toErrorBody } from '../src/modules/errors/service-exception.filter';
 
 /**
@@ -62,5 +63,35 @@ describe('CB5 gửi email thử', () => {
     f.mail.send = async () => Promise.reject(new Error('gmail 500'));
     expect(await bodyOf(sendTestAlertEmail(f.store, f.mail, 'u-1', null, 'https://hub.vn', NOW))).toMatchObject({ status: 503, body: { error: 'service_unavailable' } });
     expect(f.audits).toHaveLength(1);
+  });
+
+  it('503 mang cause phân loại + detail tiếng Việt cụ thể, KHÔNG lộ chuỗi nhạy cảm; giữ khuôn lỗi và HTTP 503', async () => {
+    const SECRET = 'ya29.tok-LEAKME op@hub.vn refresh_token=1//abc';
+    const cases: [any, string, RegExp][] = [
+      [new MailError('oauth_invalid_grant', `Gmail OAuth: invalid_grant ${SECRET}`, 400), 'mail_oauth_expired', /GOOGLE_REFRESH_TOKEN/],
+      [new MailError('oauth_failed', `x ${SECRET}`, 401), 'mail_oauth_failed', /GOOGLE_CLIENT_ID/],
+      [new MailError('send_http', `x ${SECRET}`, 403), 'mail_provider_rejected', /HTTP 403/],
+      [new MailError('timeout', `x ${SECRET}`), 'mail_timeout', /quá thời gian/],
+      [new Error(`gmail 500 ${SECRET}`), 'mail_unknown', /MAIL_DRIVER/],
+    ];
+    for (const [err, cause, detail] of cases) {
+      const w = world();
+      w.mail.send = async () => Promise.reject(err);
+      const r = await bodyOf(sendTestAlertEmail(w.store, w.mail, 'u-1', null, 'https://hub.vn', NOW));
+      expect(r.status).toBe(503);
+      expect(r.body).toMatchObject({ error: 'service_unavailable', cause, requestId: 'req-1' });
+      expect(r.body.detail).toMatch(detail);
+      expect(r.body.fix).toBeTruthy();
+      expect(r.body.docsUrl).toContain('service_unavailable');
+      const json = JSON.stringify(r.body);
+      for (const bad of ['ya29', 'LEAKME', 'op@hub.vn', 'refresh_token', '1//abc']) expect(json).not.toContain(bad);
+    }
+  });
+
+  it('503 khác (không phải gửi thử) vẫn không nhận cause/detail tuỳ ý từ body gốc', () => {
+    const { HttpException } = require('@nestjs/common');
+    const r = toErrorBody(new HttpException({ error: 'service_unavailable', cause: 'tuỳ-ý', message: 'bí mật' }, 503), 'r');
+    expect(r.body.cause).toBeUndefined();
+    expect(r.body.detail).toBeUndefined();
   });
 });
