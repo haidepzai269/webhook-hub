@@ -13,9 +13,9 @@ Quy ước dùng trong mọi file story:
 
 | # | Story | Cỡ | Rủi ro | Phụ thuộc | Chạm đường nóng? |
 |---|---|---|---|---|---|
-| 1 | S1 — Nhật ký admin thay `operator.access` | M | TB | — | Không (nhưng đụng `ProjectScopeGuard` mọi request console của admin) |
-| 2 | S2 — Vỏ admin | M | TB-thấp | S1 | Không |
-| 3 | S2b — Hạ quyền admin ở console cũ (scope `read:payload`) | M-L | TB-cao | S2 | Không (đổi scope console + socket) |
+| 1 | S1 — Nhật ký admin thay `operator.access` | **L** | TB | — | Không (nhưng đụng `ProjectScopeGuard` mọi request console của admin) |
+| 2 | S2 — Vỏ admin (+ hàm cờ `resolveAdminLocksEnabled()`) | M | TB-thấp | S1 | Không |
+| 3 | S2b — Hạ quyền admin ở console cũ (scope `read:payload`, bỏ `traffic:read`, chặn admin tự mời) | M-L | TB-cao | S2 | Không (đổi scope console + socket) |
 | 4 | S3a — Khoá tài khoản | M-L | TB-cao | S2 | Auth (`issueSession`, `SessionGuard`) |
 | 5 | S3b — Khoá project ở ingest (+ catchnet 423 = retry) | M | **CAO** | S2 (đã chốt) | **Có — ingest** + `apps/catchnet` |
 | 6 | S3c — Hạn mức có lý do + trang Tài khoản/Project | M | TB-thấp | S3a, S3b | Không |
@@ -48,7 +48,7 @@ Bảng cạnh (nguồn sự thật; mỗi dòng = "story ← phải merge sau"):
 | S5a | S2, **S4a** (hàm che secret riêng) |
 | S5b | S5a; nút "Thông báo" ở Tài khoản/Project cần S3c |
 | S6 | S2 (luật `feedback_spam` cần S4a; hành động "Khoá" cần S3a/S3b) |
-| S7 | S3a, S3b, S3c, S4a, S5a, S6 (+ S4c/S5b cho huy hiệu sidebar) |
+| S7 | **S2b**, S3a, S3b, S3c, S4a, S5a, S6 (+ S4c/S5b cho huy hiệu sidebar) |
 | S8 | tất cả |
 
 ```
@@ -67,7 +67,7 @@ S2 ──┴──► S4a      ├─► S4c ───────────�
 
 `S1 → S2 → S3a → S3c → S7 → S8` song song với `S2 → S3b → S3c`; nhánh `S1+S2 → S4a → S5a → S5b → S7` dài tương đương (S5a nay đợi S4a). S3b (rủi ro CAO, phải đo trước/sau trên LOCAL) là cạnh dài nhất của S3c nên là nút cần bắt đầu sớm nhất sau S2. Nhánh góp ý `S1+S2 → S4a → S4b` chạy song song với nhánh khoá (S3), nhưng **S5a (thông báo) phải đợi S4a** và **bước nút "Gửi kháng nghị" của S4b đợi S3c**; S4b là story UI nặng nhất, nên khởi động ngay sau S4a và để bước nút kháng nghị làm sau cùng trong PR (hoặc PR phụ sau S3c).
 
-Thứ tự ship đề xuất: S1 (ship riêng, sửa lỗi đang sai ở production) → S2 → {S3b, S3a, S4a, S6} song song được (khác file, khác migration — nhưng migration chạy tuần tự theo mốc thời gian) → S5a (sau S4a) → S2b → S3c → S4b/S4c/S5b → S7 → S8.
+Thứ tự ship đề xuất: S1 (ship riêng, sửa lỗi đang sai ở production) → S2 → **S2b ngay sau S2** (rút ngắn khoảng mất truy vết ghi của admin giữa S1 và S2b, SPEC §3.1.2-6) → {S3b, S3a, S4a, S6} song song được (khác file, khác migration — nhưng migration chạy tuần tự theo mốc thời gian) → S5a (sau S4a) → S3c → S4b/S4c/S5b → S7 → S8.
 
 ## Ghi chú thứ tự — chỗ tôi lệch so với danh sách Admin chốt
 
@@ -94,8 +94,17 @@ Thứ tự ship đề xuất: S1 (ship riêng, sửa lỗi đang sai ở product
 ## Quyết định Admin đã chốt, áp ở đợt rà soát 2026-12-21 (đọc trước khi nhận story)
 
 1. **Phụ thuộc:** như bảng cạnh ở trên (S4a←S1+S2; S5a←S4a; bước kháng nghị của S4b←S3c; S3b giữ ←S2).
-2. **`ADMIN_LOCKS_ENABLED` mặc định BẬT ở production** (S3a, S3b; khác tiền lệ `STORAGE_LOCK_ENABLED` mặc định tắt), kèm ghi chú runbook tắt khẩn cấp.
-3. **catchnet:** `423 project_locked` là nhóm RETRY — S3b sửa `apps/catchnet/src/classify.ts` `replayDecision`, `outcomeOf` + flag `projectLocked` ở `ingest.service.ts`, test tương ứng; SPEC §6.2 + §15 R3.
+2. **`ADMIN_LOCKS_ENABLED` mặc định BẬT ở production** (hàm `resolveAdminLocksEnabled()` tạo ở **S2**, S3a/S3b chỉ import; khác tiền lệ `STORAGE_LOCK_ENABLED` mặc định tắt), kèm ghi chú runbook tắt khẩn cấp.
+3. **catchnet:** `423 project_locked` là nhóm RETRY — S3b sửa `apps/catchnet/src/classify.ts` `replayDecision`, `outcomeOf` + cờ `projectLocked` (đã chọn, không dùng `trace.refused`) ở `ingest.service.ts`, test tương ứng; SPEC §6.2 + §15 R3.
 4. **Danh tính admin:** admin không-thành-viên ghi `actor='hub'` vào mọi audit tenant và `acknowledgedBy` bị che ở đường owner — nằm trong **S1** (story đầu duy nhất đụng `audit_logs`/`ProjectScopeGuard`; sau đó S2b chỉ thu hẹp thêm). SPEC §3.1.2 mục 5, §10.5.
 5. **`OPERATOR_EMAILS`:** chỉ thăng cấp user đã có `passwordHash` (OAuth bị khoá bởi `operator_*_forbidden`) — S2, SPEC §2.2.
-6. **Rà soát C1–C3, N1–N11:** `read:payload` (S2b), `REVOKE UPDATE, DELETE, TRUNCATE` (S1), `verify/scenarios/auth-e2e.ts` TA15 + `P-AU-13.json` (S1), `redactUserText` riêng (S4a/S5a), `pg_try_advisory_xact_lock` (S6), chuỗi `page.alerts.*`/`page.settings.*` đổi chữ "operator" (S7), export `escapeLike` (S2), nguồn `source_traffic_minutely` xấp xỉ (S6/S7), `project.view` Map ghi-DB-trước + trần (S1), ADR 0280 trong S1 + ADR 0286 cho S2b.
+6. **Rà soát C1–C3, N1–N11:** `read:payload` (S2b), `REVOKE UPDATE, DELETE, TRUNCATE` (S1), `verify/scenarios/auth-e2e.ts` TA15 + `P-AU-13.json` (S1), `redactUserText` riêng (S4a/S5a), `pg_try_advisory_xact_lock` (S6), chuỗi `page.alerts.*`/`page.settings.*` đổi chữ "operator" (S7), export `escapeLike` (S2), nguồn `source_traffic_minutely` xấp xỉ (S6/S7), `project.view` marker Promise chống đua + INSERT lỗi xoá marker + trần (S1), ADR 0280 trong S1 + ADR 0286 cho S2b.
+
+## Quyết định Admin đã chốt, áp ở lượt rà soát hai (2026-12-21)
+
+1. **Chặn admin (viaOperator) tự mời/đổi role/xoá thành viên** ở console cũ (S2b mục 8; SPEC §10.1, §14 #14b): thành viên thật dùng role thật nên vô hiệu hạ quyền S2b và hiện admin trong danh sách owner thấy. Test: admin gọi mời thành viên ⇒ 403.
+2. **Bỏ `traffic:read` khỏi `OPERATOR_VIEW_SCOPES`** (S2b mục 3; SPEC §10.1, §14 #14a): bó = `read:project` + `storage:read`. Test: admin gọi route traffic của project người khác ⇒ 403. Rủi ro UI: khối traffic của console cũ hiện câu giải thích — đổi chữ.
+3. **S1 cỡ L, một PR** (không tách S1a/S1b). **Truy vết ghi của admin giữa S1 và S2b/S3c:** chọn ghi rủi ro ở ADR 0277 + thêm log server `operator.write`, KHÔNG thêm dòng `admin_audit_log` (tập hành động đóng SPEC §3.1.1 không đổi). Nhánh thay thế (thêm `project.write`) ghi sẵn ở SPEC §3.1.2-6.
+4. **`project.view` gộp**: marker Promise đặt đầu (chống đua), INSERT lỗi xoá marker; 30 phút là **đề xuất**.
+5. **Cờ `ADMIN_LOCKS_ENABLED`**: `resolveAdminLocksEnabled()` tạo ở **S2** (mục 3b); S3a, S3b chỉ import.
+6. Các điểm audit tenant mang id admin bổ sung vào S1 mục 6 (storage-api, api-key-create, members.service, cột `requestedBy`/`updatedBy`); `auditActor` trả `'hub'` nguyên văn, không `user:hub`. Quota luôn `'hub'` (S1 và S3c thống nhất).

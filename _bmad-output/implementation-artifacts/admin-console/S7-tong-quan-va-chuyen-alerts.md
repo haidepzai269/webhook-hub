@@ -2,7 +2,7 @@
 
 **Mục tiêu:** Admin có trang Tổng quan bằng số liệu thật (một API, cache 30 giây) với khối "Cần chú ý" trỏ về các trang S3–S6, và trang cấu hình cảnh báo hiện có chuyển vào khu admin (`/admin/alerts`) mà không viết lại logic và không làm gãy link/bookmark cũ.
 
-- **Phụ thuộc:** S3 (a,b,c), S4, S5, S6 (cần số liệu thật để "Cần chú ý" có nghĩa; danh sách Admin ghi S3–S6). **Cỡ:** M. **Rủi ro:** thấp-TRUNG BÌNH (truy vấn đếm xuyên tenant; tách trang cảnh báo có thể gây hồi quy ADR-190).
+- **Phụ thuộc:** **S2b**, S3 (a,b,c), S4, S5, S6 (cần số liệu thật để "Cần chú ý" có nghĩa; danh sách Admin ghi S3–S6). **Cỡ:** M. **Rủi ro:** thấp-TRUNG BÌNH (truy vấn đếm xuyên tenant; tách trang cảnh báo có thể gây hồi quy ADR-190).
 - Spec: §4.1 (`/admin/overview`), §5.1, §5.8, §9.4 (menu avatar), §12 L6, §13.
 
 ## Phạm vi LÀM
