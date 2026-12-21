@@ -1,0 +1,221 @@
+import { randomUUID } from 'crypto';
+import { Reflector } from '@nestjs/core';
+import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
+import { PrismaService } from '@hub/database';
+import { describeDb, newTestPrisma, purgeAdminAuditForTestUsers } from '../../../libs/database/test/support/test-db';
+import { ProjectScopeGuard } from '../src/modules/console/project-scope.guard';
+import { ProjectsController } from '../src/modules/console/projects.controller';
+import { StorageController } from '../src/modules/storage/storage.controller';
+import { AdminAuditService } from '../src/modules/admin/admin-audit.service';
+import { AdminAuditController } from '../src/modules/admin/admin-audit.controller';
+import { ackAlert } from '../src/modules/alerts/alerts-api';
+import { REQUIRE_SCOPE_KEY } from '../src/modules/service-api/require-scope.decorator';
+
+/**
+ * Admin S1 (ADR-0277/0280) trên Postgres THẬT, code chạy bằng `hub_app` (RLS bật, REVOKE có hiệu lực):
+ *   - `admin_audit_log` append-only: hub_app UPDATE/DELETE/TRUNCATE đều lỗi — REVOKE độc lập với trigger;
+ *   - admin không-thành-viên vào project -> 1 dòng `project.view` / cửa sổ, KHÔNG ghi `operator.access` ở audit tenant;
+ *   - owner không thấy `operator.access` cũ (audit-logs / page / facets); id admin không lọt vào audit/cột `*_by` của tenant.
+ */
+describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Postgres, hub_app)', () => {
+  const owner = newTestPrisma('owner');
+  const app = newTestPrisma('app');
+  const svc = new PrismaService();
+  const run = randomUUID().slice(0, 8);
+  const X = randomUUID();
+  const Y = randomUUID();
+  let admin = '';
+  let member = '';
+  const users: string[] = [];
+
+  const handlerWithScope = (scope: string) => {
+    const h = () => undefined;
+    Reflect.defineMetadata(REQUIRE_SCOPE_KEY, scope, h);
+    return h;
+  };
+  const gctx = (req: any, scope = 'read:project') => ({ switchToHttp: () => ({ getRequest: () => req }), getHandler: () => handlerWithScope(scope), getClass: () => class {} }) as any;
+  const principal = (id: string, isOperator: boolean) => ({ kind: 'user' as const, id, sessionId: randomUUID(), email: `${id}@t.vn`, name: 'T', isOperator, emailVerified: true }) as any;
+  const reqFor = (p: any, projectId: string, method = 'GET', path = '/api/v1/overview') => ({ method, path, query: { projectId }, params: {}, principal: p }) as any;
+  /** Giá trị của param `@AuditActor()` đúng như Nest sẽ truyền vào handler (đọc metadata thật của controller). */
+  const auditActorOf = (ctrl: any, method: string, req: any) => {
+    const meta = Reflect.getMetadata(ROUTE_ARGS_METADATA, ctrl.constructor, method) as Record<string, { index: number; factory: any }>;
+    const entry = Object.values(meta).find((m) => typeof m.factory === 'function' && m.factory.toString().includes('auditActor'));
+    if (!entry) throw new Error(`${method} không dùng @AuditActor()`);
+    return entry.factory(undefined, { switchToHttp: () => ({ getRequest: () => req }) });
+  };
+  const viewRows = (projectId: string) => owner.adminAuditLog.findMany({ where: { actorId: admin, targetProjectId: projectId, action: 'project.view' } });
+
+  beforeAll(async () => {
+    for (const [id, slug] of [[X, `ad-x-${run}`], [Y, `ad-y-${run}`]]) await owner.project.create({ data: { id, slug, name: `Project ${slug}` } });
+    admin = (await owner.user.create({ data: { email: `ad-op-${run}@t.vn`, name: 'Adm', isOperator: true } })).id;
+    member = (await owner.user.create({ data: { email: `ad-mem-${run}@t.vn`, name: 'Mem', isOperator: true } })).id;
+    users.push(admin, member);
+    await owner.projectMember.create({ data: { tenantId: X, userId: member, role: 'owner' } });
+  }, 60_000);
+
+  afterAll(async () => {
+    await purgeAdminAuditForTestUsers(owner, users); // dòng nhật ký của user fixture (append-only: chỉ test được tạm tắt trigger)
+    await owner.storageCleanJob.deleteMany({ where: { tenantId: { in: [X, Y] } } });
+    await owner.alert.deleteMany({ where: { tenantId: { in: [X, Y] } } });
+    await owner.auditLog.deleteMany({ where: { tenantId: { in: [X, Y] } } });
+    await owner.projectMember.deleteMany({ where: { tenantId: { in: [X, Y] } } });
+    await owner.user.deleteMany({ where: { id: { in: users } } });
+    await owner.project.deleteMany({ where: { id: { in: [X, Y] } } });
+    await Promise.all([owner.$disconnect(), app.$disconnect(), svc.$disconnect()]);
+  });
+
+  it('tiền đề: code chạy bằng hub_app, không superuser, không BYPASSRLS', async () => {
+    const [r] = await app.$queryRaw<{ u: string; su: boolean; by: boolean }[]>`SELECT current_user AS u, rolsuper AS su, rolbypassrls AS by FROM pg_roles WHERE rolname = current_user`;
+    expect(r).toEqual({ u: 'hub_app', su: false, by: false });
+  });
+
+  it('append-only: hub_app UPDATE / DELETE / TRUNCATE đều lỗi; \\dp chỉ còn SELECT, INSERT; REVOKE có tác dụng ĐỘC LẬP với trigger', async () => {
+    const [row] = await app.$queryRaw<{ id: bigint }[]>`
+      INSERT INTO hub.admin_audit_log (actor_id, action, target_kind, target_label) VALUES (${admin}::uuid, 'project.view', 'project', ${'seed-' + run}) RETURNING id`;
+    const privs = await owner.$queryRaw<{ p: string }[]>`SELECT privilege_type AS p FROM information_schema.role_table_grants WHERE grantee = 'hub_app' AND table_schema = 'hub' AND table_name = 'admin_audit_log' ORDER BY 1`;
+    expect(privs.map((x) => x.p)).toEqual(['INSERT', 'SELECT']);
+    const fails = async (sql: string) => {
+      try {
+        await app.$executeRawUnsafe(sql);
+        return 'KHÔNG LỖI';
+      } catch (e) {
+        return String((e as Error).message);
+      }
+    };
+    const updateSql = `UPDATE hub.admin_audit_log SET target_label = 'x' WHERE id = ${row.id}`;
+    const deleteSql = `DELETE FROM hub.admin_audit_log WHERE id = ${row.id}`;
+    const truncSql = `TRUNCATE hub.admin_audit_log`;
+    // (1) lớp quyền: lỗi do THIẾU QUYỀN (permission denied), không phải do trigger
+    for (const sql of [updateSql, deleteSql, truncSql]) expect(await fails(sql)).toMatch(/permission denied/i);
+    // (2) lớp trigger, độc lập: owner (không bị REVOKE) vẫn bị trigger chặn
+    for (const sql of [updateSql, deleteSql, truncSql]) {
+      try {
+        await owner.$executeRawUnsafe(sql);
+        throw new Error('KHÔNG LỖI: ' + sql);
+      } catch (e) {
+        expect(String((e as Error).message)).toMatch(/chỉ ghi thêm/);
+      }
+    }
+    // (3) tạm vô hiệu trigger: hub_app VẪN lỗi permission denied -> REVOKE hoạt động độc lập trigger
+    await owner.$executeRawUnsafe(`ALTER TABLE hub.admin_audit_log DISABLE TRIGGER USER`);
+    try {
+      for (const sql of [updateSql, deleteSql, truncSql]) expect(await fails(sql)).toMatch(/permission denied/i);
+    } finally {
+      await owner.$executeRawUnsafe(`ALTER TABLE hub.admin_audit_log ENABLE TRIGGER USER`);
+    }
+    expect(await owner.adminAuditLog.count({ where: { id: row.id } })).toBe(1);
+  });
+
+  it('admin (không là thành viên) gọi route console của X 3 lần liên tiếp -> đúng 1 project.view; project khác -> thêm 1; audit_logs của X KHÔNG có operator.access', async () => {
+    const guard = new ProjectScopeGuard(svc, new Reflector(), new AdminAuditService(svc));
+    const p = principal(admin, true);
+    for (let i = 0; i < 3; i++) await guard.canActivate(gctx(reqFor(p, X)));
+    expect(await viewRows(X)).toHaveLength(1);
+    expect(await viewRows(X)).toEqual([expect.objectContaining({ targetKind: 'project', targetLabel: `ad-x-${run}`, meta: { path: '/api/v1/overview' } })]);
+    await guard.canActivate(gctx(reqFor(p, Y)));
+    expect(await viewRows(Y)).toHaveLength(1);
+    expect(await owner.auditLog.count({ where: { tenantId: { in: [X, Y] }, action: 'operator.access' } })).toBe(0);
+    // chạy song song 12 request MỚI cho một project chưa từng xem -> vẫn đúng 1 dòng
+    const Z = randomUUID();
+    await owner.project.create({ data: { id: Z, slug: `ad-z-${run}`, name: 'Z' } });
+    try {
+      const g2 = new ProjectScopeGuard(svc, new Reflector(), new AdminAuditService(svc));
+      await Promise.all(Array.from({ length: 12 }, () => g2.canActivate(gctx(reqFor(p, Z)))));
+      expect(await viewRows(Z)).toHaveLength(1);
+    } finally {
+      await owner.auditLog.deleteMany({ where: { tenantId: Z } });
+      await owner.project.delete({ where: { id: Z } });
+    }
+  });
+
+  it('thành viên thật (kể cả khi là operator) KHÔNG ghi project.view', async () => {
+    const guard = new ProjectScopeGuard(svc, new Reflector(), new AdminAuditService(svc));
+    const req = reqFor(principal(member, true), X);
+    await guard.canActivate(gctx(req));
+    expect(req.principal.viaOperator).toBe(false);
+    expect(await owner.adminAuditLog.count({ where: { actorId: member } })).toBe(0);
+  });
+
+  it('owner đọc audit-logs + page + facets với DB đã seed dòng operator.access CŨ -> không thấy dòng đó, không thấy giá trị chỉ sinh ra từ nó', async () => {
+    const sentinelType = `zz_oa_type_${run}`;
+    await owner.auditLog.createMany({
+      data: [
+        { tenantId: X, action: 'operator.access', entityType: sentinelType, entityId: X, actor: `zz-admin-${admin}`, metadata: { method: 'GET' } },
+        { tenantId: X, action: 'source.create', entityType: 'source', entityId: randomUUID(), actor: member },
+      ],
+    });
+    const repo = svc.forTenant(X);
+    const list = await repo.findAuditLogs({ limit: 100 });
+    expect(list.some((r: any) => r.action === 'operator.access')).toBe(false);
+    expect(list.some((r: any) => r.action === 'source.create')).toBe(true);
+    const page = await repo.findAuditLogPage({ limit: 100, dir: 'older' } as any);
+    expect(page.some((r) => r.action === 'operator.access')).toBe(false);
+    expect(page.some((r) => r.action === 'source.create')).toBe(true);
+    const facets = await repo.findAuditFacets();
+    expect(facets.actions).not.toContain('operator.access');
+    expect(facets.entityTypes).not.toContain(sentinelType);
+    expect(facets.actors).not.toContain(`zz-admin-${admin}`);
+    expect(facets.actions).toContain('source.create');
+    // lọc đúng theo action ẩn cũng không lộ
+    const filtered = await repo.findAuditLogPage({ limit: 100, dir: 'older', action: 'operator.access' } as any);
+    expect(filtered).toEqual([]);
+  });
+
+  it("actor='hub': quota, ack cảnh báo, storage clean job — audit_logs và cột *_by của tenant KHÔNG chứa id admin; owner đọc alert -> acknowledgedBy 'hub'", async () => {
+    // quota (route chỉ admin): luôn 'hub'
+    const projects = new ProjectsController(svc);
+    await projects.setStorageQuota(X, { storageQuotaMb: 200 });
+    // ack cảnh báo
+    const alertId = randomUUID();
+    await owner.alert.create({ data: { id: alertId, tenantId: X, rule: 'destination.failing', severity: 'warning', subjectType: 'destination', subjectId: randomUUID(), openedAt: new Date(), lastSeenAt: new Date(), facts: {} } });
+    await ackAlert(svc, alertId, admin);
+    // route ghi qua @AuditActor() với admin không-thành-viên: guard đặt cờ rồi decorator trả 'hub'
+    const guard = new ProjectScopeGuard(svc, new Reflector(), new AdminAuditService(svc));
+    const req = reqFor(principal(admin, true), X, 'POST', '/api/v1/projects/x/storage/clean');
+    await guard.canActivate(gctx(req, 'storage:write'));
+    const actor = auditActorOf(StorageController.prototype, 'clean', req);
+    expect(actor).toBe('hub');
+    await new StorageController(svc).clean(X, actor, { action: 'trim', importance: ['low'], olderThan: '30d' });
+    await new StorageController(svc).putPolicies(X, actor, { policies: [{ importance: 'medium', action: 'trim', afterDays: 7, trigger: 'always' }] });
+
+    const actors = await owner.$queryRaw<{ actor: string }[]>`SELECT DISTINCT actor FROM hub.audit_logs WHERE tenant_id = ${X}::uuid AND created_at > now() - interval '1 hour' AND action <> 'operator.access'`;
+    expect(JSON.stringify(actors)).not.toContain(admin);
+    const byAction = Object.fromEntries((await owner.auditLog.findMany({ where: { tenantId: X, action: { in: ['project.storage_quota_changed', 'alert.acknowledged', 'storage.clean.requested', 'storage.policies.update'] } } })).map((r) => [r.action, r.actor]));
+    expect(byAction).toEqual({ 'project.storage_quota_changed': 'hub', 'alert.acknowledged': 'hub', 'storage.clean.requested': 'hub', 'storage.policies.update': 'hub' });
+    const jobs = await owner.storageCleanJob.findMany({ where: { tenantId: X } });
+    expect(jobs.length).toBeGreaterThan(0);
+    expect(jobs.every((j) => j.requestedBy === 'hub')).toBe(true);
+    expect(await owner.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM hub.storage_policies WHERE tenant_id = ${X}::uuid AND updated_by = ${admin}`).toEqual([{ n: 0n }]);
+    // owner (thành viên) gọi GET alerts: acknowledgedBy là 'hub', không phải uuid admin
+    const ownerSees = await svc.ownerAlertsAcrossTenants(member, ['destination.failing'], { limit: 10, dir: 'older' } as any);
+    const mine = ownerSees.find((a) => a.id === alertId);
+    expect(mine).toBeDefined();
+    expect(mine!.acknowledgedBy).toBe('hub');
+    expect(JSON.stringify(ownerSees)).not.toContain(admin);
+    // chưa ack -> null
+    const A2 = randomUUID();
+    await owner.alert.create({ data: { id: A2, tenantId: X, rule: 'destination.failing', severity: 'warning', subjectType: 'destination', subjectId: randomUUID(), openedAt: new Date(), lastSeenAt: new Date(), facts: {} } });
+    const again = await svc.ownerAlertsAcrossTenants(member, ['destination.failing'], { limit: 10, dir: 'older' } as any);
+    expect(again.find((a) => a.id === A2)!.acknowledgedBy).toBeNull();
+  });
+
+  it('thành viên thật ghi audit tenant với id thật của mình (không đổi)', async () => {
+    const guard = new ProjectScopeGuard(svc, new Reflector(), new AdminAuditService(svc));
+    const req = reqFor(principal(member, false), X, 'POST', '/x');
+    await guard.canActivate(gctx(req, 'storage:write'));
+    expect(auditActorOf(StorageController.prototype, 'clean', req)).toBe(member);
+  });
+
+  it('GET /admin/audit: keyset mới -> cũ; chỉ trả dòng; lọc theo actorId; limit sai -> 400', async () => {
+    const ctrl = new AdminAuditController(svc);
+    const first = await ctrl.list({ actorId: admin, limit: '1' });
+    expect(first.items).toHaveLength(1);
+    expect(first.nextCursor).toEqual(expect.any(String));
+    const second = await ctrl.list({ actorId: admin, limit: '1', cursor: first.nextCursor! });
+    expect(second.items[0].id).not.toBe(first.items[0].id);
+    expect(BigInt(second.items[0].id) < BigInt(first.items[0].id)).toBe(true);
+    expect(first.items[0]).toMatchObject({ actorId: admin, actorEmail: `ad-op-${run}@t.vn` });
+    await expect(ctrl.list({ limit: '0' })).rejects.toMatchObject({ status: 400 });
+    await expect(ctrl.list({ cursor: 'rac' })).rejects.toMatchObject({ status: 400 });
+  });
+});

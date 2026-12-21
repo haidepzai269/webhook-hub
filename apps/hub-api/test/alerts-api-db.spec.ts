@@ -131,7 +131,8 @@ describeDb('CB3 API cảnh báo (Postgres, hub_app)', () => {
     expect(r2).toMatchObject({ id: aId, changed: false, acknowledgedAt: r1.acknowledgedAt });
     const audits = await owner.auditLog.findMany({ where: { action: 'alert.acknowledged', entityId: aId } });
     expect(audits).toHaveLength(1);
-    expect(audits[0]).toMatchObject({ tenantId: A, entityType: 'alert', actor: op });
+    expect(audits[0]).toMatchObject({ tenantId: A, entityType: 'alert', actor: 'hub' }); // ADR-0277: audit tenant không mang id admin
+    expect(JSON.stringify(audits, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))).not.toContain(op);
     await expect(ackAlert(svc, randomUUID(), op)).rejects.toMatchObject({ status: 404 });
 
     // re-review CB4: ack-all theo ID đang hiện trong chuông, KHÔNG theo mốc — 50 hoà mốc `tie` với 52 nhưng không có trong ids
@@ -147,8 +148,8 @@ describeDb('CB3 API cảnh báo (Postgres, hub_app)', () => {
     expect(both.acknowledged).toBe(4);
     expect(both.projects).toEqual(expect.arrayContaining([{ id: A, acknowledged: 3 }, { id: B, acknowledged: 1 }]));
     expect(await owner.auditLog.findMany({ where: { tenantId: A, action: 'alert.acknowledged_all' }, select: { metadata: true, actor: true }, orderBy: { id: 'asc' } })).toEqual([
-      { metadata: { count: 1, ids: [idOf(52)] }, actor: op },
-      { metadata: { count: 3, ids: [idOf(30), idOf(50), idOf(99)].sort() }, actor: op },
+      { metadata: { count: 1, ids: [idOf(52)] }, actor: 'hub' },
+      { metadata: { count: 3, ids: [idOf(30), idOf(50), idOf(99)].sort() }, actor: 'hub' },
     ]);
     expect(await owner.auditLog.count({ where: { tenantId: B, action: 'alert.acknowledged_all' } })).toBe(1);
     expect(await owner.alert.count({ where: { tenantId: A, state: 'OPEN' } })).toBe(5);

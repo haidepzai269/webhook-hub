@@ -4,6 +4,9 @@ import { MemberRole, PrismaService } from '@hub/database';
 import { logger, ROLE_SCOPES } from '@hub/common';
 import { RequestWithPrincipal, UserPrincipal } from '../service-api/principal';
 import { REQUIRE_SCOPE_KEY, scopeNotDeclared } from '../service-api/require-scope.decorator';
+import { AdminAuditService } from '../admin/admin-audit.service';
+import { clientIp } from '../auth/client-ip';
+import { RequestWithId } from '../errors/request-id';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -16,6 +19,8 @@ export interface ProjectScope {
   role: MemberRole | null;
   scopes: string[];
   viaOperator: boolean;
+  /** slug của project — nhãn ảnh chụp cho `admin_audit_log.target_label` (đã có sẵn từ lần tra project, +0 truy vấn). */
+  projectSlug: string;
 }
 
 type ScopeStore = Pick<PrismaService, 'findProjectById' | 'identity'>;
@@ -35,7 +40,7 @@ export async function resolveProjectScope(prisma: ScopeStore, raw: unknown, prin
   if (typeof projectId !== 'string' || !UUID_RE.test(projectId)) throw new HttpException(PROJECT_NOT_FOUND, HttpStatus.NOT_FOUND);
   const [project, role] = await Promise.all([prisma.findProjectById(projectId), prisma.identity().findMembershipRole(principal.id, projectId)]);
   if (!project || (!role && !principal.isOperator)) throw new HttpException(PROJECT_NOT_FOUND, HttpStatus.NOT_FOUND);
-  return { projectId, role, scopes: [...ROLE_SCOPES[role ?? 'owner']], viaOperator: !role };
+  return { projectId, role, scopes: [...ROLE_SCOPES[role ?? 'owner']], viaOperator: !role, projectSlug: project.slug ?? projectId };
 }
 
 /**
@@ -43,14 +48,22 @@ export async function resolveProjectScope(prisma: ScopeStore, raw: unknown, prin
  * Thứ tự lỗi khớp ApiKeyGuard: 401 (SessionGuard) -> 404 (không thuộc project) -> 403 `missing_scope`.
  * `projectId` lấy từ path (`/api/v1/projects/:projectId/*`) hoặc query (`?projectId=`) — CHỖ DUY NHẤT console đọc nó.
  * Đặt `request.tenantId` (đọc bởi `@CurrentTenant()`) + `principal.tenantId/scopes`.
- * Operator vào project mình không là thành viên -> MỖI request ghi `audit_logs` `operator.access` (tenant = project đó).
+ * Operator vào project mình không là thành viên (`viaOperator`): đặt `principal.viaOperator` (audit tenant ghi `actor='hub'`),
+ * ghi `project.view` ở `admin_audit_log` (gộp theo cửa sổ, chỉ admin đọc — ADR-0277) và log server `operator.access`.
+ * KHÔNG còn ghi `audit_logs` của tenant (owner đọc được -> lộ admin đã vào).
  */
 @Injectable()
 export class ProjectScopeGuard implements CanActivate {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly reflector: Reflector = new Reflector(),
-  ) {}
+    @Optional() adminAudit?: AdminAuditService,
+  ) {
+    // Thiếu DI (test dựng tay) -> tự dựng: KHÔNG bao giờ bỏ qua việc ghi nhật ký admin.
+    this.adminAudit = adminAudit ?? new AdminAuditService(prisma);
+  }
+
+  private readonly adminAudit: AdminAuditService;
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<RequestWithPrincipal>();
@@ -61,6 +74,7 @@ export class ProjectScopeGuard implements CanActivate {
     req.tenantId = scope.projectId;
     principal.tenantId = scope.projectId;
     principal.scopes = scope.scopes;
+    principal.viaOperator = scope.viaOperator; // auditActor(): 'hub' thay id admin ở audit/cột *_by của tenant
 
     const required = this.reflector.getAllAndOverride<string | undefined>(REQUIRE_SCOPE_KEY, [context.getHandler(), context.getClass()]);
     // R-8: đóng mặc định — route quên @RequireScope là lỗi cấu hình (500), không phải "mọi role đều qua".
@@ -73,15 +87,19 @@ export class ProjectScopeGuard implements CanActivate {
     }
 
     if (scope.viaOperator) {
-      // Ghi TRƯỚC khi handler chạy: operator xem dữ liệu project người khác luôn để lại dấu vết.
-      await this.prisma.forTenant(scope.projectId).createAuditLog({
-        action: 'operator.access',
-        entityType: 'project',
-        entityId: scope.projectId,
-        actor: principal.id,
-        metadata: { method: req.method, path: (req.path ?? '').slice(0, 200) },
+      // Ghi TRƯỚC khi handler chạy; fail-đóng (lỗi ghi -> lỗi request): "mỗi lần vào đều có dấu vết".
+      const path = (req.path ?? '').slice(0, 200);
+      await this.adminAudit.recordProjectView(principal.id, scope.projectId, scope.projectSlug, {
+        path,
+        requestId: (req as RequestWithId).requestId ?? null,
+        ip: clientIp(req),
       });
       logger.info({ operator: principal.id, projectId: scope.projectId }, 'operator.access');
+      const method = String(req.method ?? '').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD') {
+        // ADR-0277 mục 6b: thao tác GHI của admin chỉ truy ra qua log server (không PII; id, không email).
+        logger.info({ operator: principal.id, projectId: scope.projectId, method, route: path, requestId: (req as RequestWithId).requestId }, 'operator.write');
+      }
     }
     return true;
   }

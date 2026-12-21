@@ -180,7 +180,7 @@ describe('POST /api/v1/alerts/:id/ack + ack-all', () => {
     expect((await bodyOf(ackAlert(store, B, 'u-1'))).status).toBe(404);
     expect(await ackAlert(store, ALERT.toUpperCase(), 'u-1')).toMatchObject({ id: ALERT, changed: true, acknowledgedBy: 'u-1' });
     expect(await ackAlert(store, ALERT, 'u-1')).toMatchObject({ id: ALERT, changed: false });
-    expect(audits).toEqual([{ tenantId: A, action: 'alert.acknowledged', entityType: 'alert', entityId: ALERT, actor: 'u-1' }]);
+    expect(audits).toEqual([{ tenantId: A, action: 'alert.acknowledged', entityType: 'alert', entityId: ALERT, actor: 'hub' }]);
   });
 
   it('ack-all theo id (re-review CB4): body {ids} 1..200 UUID, bỏ trùng; query cũ (?project/?asOf) -> 400; chỉ ghi id còn OPEN+chưa xem, gom theo tenant, audit kèm ids', async () => {
@@ -213,8 +213,8 @@ describe('POST /api/v1/alerts/:id/ack + ack-all', () => {
     ]);
     expect(r).toEqual({ acknowledged: 2, projects: [{ id: A, acknowledged: 1 }, { id: B, acknowledged: 1 }] });
     expect(audits).toEqual([
-      { tenantId: A, action: 'alert.acknowledged_all', entityType: 'project', entityId: A, actor: 'u-1', metadata: { count: 1, ids: [X1] } },
-      { tenantId: B, action: 'alert.acknowledged_all', entityType: 'project', entityId: B, actor: 'u-1', metadata: { count: 1, ids: [Y1] } },
+      { tenantId: A, action: 'alert.acknowledged_all', entityType: 'project', entityId: A, actor: 'hub', metadata: { count: 1, ids: [X1] } },
+      { tenantId: B, action: 'alert.acknowledged_all', entityType: 'project', entityId: B, actor: 'hub', metadata: { count: 1, ids: [Y1] } },
     ]);
 });
 });

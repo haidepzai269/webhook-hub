@@ -24,7 +24,7 @@ import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { SessionGuard } from '../auth/session.guard';
 import { CurrentTenant } from '../auth/current-tenant.decorator';
-import { CurrentUser } from '../auth/current-user.decorator';
+import { AuditActor } from '../auth/audit-actor';
 import { RedactSecretsInterceptor } from './redact-secrets.interceptor';
 import { RequestWithPrincipal } from '../service-api/principal';
 import { hubError } from '../errors/hub-error';
@@ -195,7 +195,7 @@ export class ApiController {
 
   @Post('sources')
   @RequireScope('manage:sources')
-  async createSource(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Body() body: any, @Req() req?: RequestWithPrincipal) {
+  async createSource(@CurrentTenant() tenantId: string, @AuditActor() actor: string, @Body() body: any, @Req() req?: RequestWithPrincipal) {
     const masterKey = getMasterKey();
     // S8: cùng bộ kiểm với /v1/p (provider hợp lệ, generic bắt buộc verificationConfig) -> 422 có tên trường.
     const input = parseSourceInput(body);
@@ -246,7 +246,7 @@ export class ApiController {
   /** Chỉ đổi tên / bật-tắt. Không xoá source: raw_events (bằng chứng đã nhận) sẽ mất theo. */
   @Patch('sources/:id')
   @RequireScope('manage:sources')
-  async updateSource(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Body() body: any, @Req() req?: RequestWithPrincipal) {
+  async updateSource(@CurrentTenant() tenantId: string, @AuditActor() actor: string, @Param('id') id: string, @Body() body: any, @Req() req?: RequestWithPrincipal) {
     assertUuid(id, 'Source');
     const data: { name?: string; isActive?: boolean; keepLonger?: boolean } = {};
     if (typeof body?.name === 'string' && body.name.trim()) data.name = body.name.trim();
@@ -281,7 +281,7 @@ export class ApiController {
 
   @Post('destinations')
   @RequireScope('manage:endpoints')
-  async createDestination(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Body() body: any) {
+  async createDestination(@CurrentTenant() tenantId: string, @AuditActor() actor: string, @Body() body: any) {
     // KN1 (SPEC-ket-noi §3.1, ADR-138): endpoint webhook đi route riêng — hub sinh whsec_, challenge, subscription cùng tx.
     if (body?.type === 'webhook') throw hubError('use_endpoints_route', {}, 'Endpoint webhook tạo bằng POST /api/v1/endpoints (hub sinh secret + challenge)');
     // Cùng lỗi với createSubscription: thiếu `name` từng xuống Prisma -> 500. Chặn ở biên: 400.
@@ -315,7 +315,7 @@ export class ApiController {
    */
   @Patch('destinations/:id')
   @RequireScope('manage:endpoints')
-  async updateDestination(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Body() body: any) {
+  async updateDestination(@CurrentTenant() tenantId: string, @AuditActor() actor: string, @Param('id') id: string, @Body() body: any) {
     assertUuid(id, 'Destination');
     const masterKey = getMasterKey();
     const data: Record<string, unknown> = {};
@@ -362,7 +362,7 @@ export class ApiController {
    */
   @Delete('destinations/:id')
   @RequireScope('manage:endpoints')
-  async deleteDestination(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Query('reason') reason?: string) {
+  async deleteDestination(@CurrentTenant() tenantId: string, @AuditActor() actor: string, @Param('id') id: string, @Query('reason') reason?: string) {
     assertUuid(id, 'Destination');
     return this.withFkGuard(() =>
       this.withAudit(tenantId, async (repo) => {
@@ -407,7 +407,7 @@ export class ApiController {
 
   @Post('subscriptions')
   @RequireScope('manage:endpoints')
-  async createSubscription(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Body() body: any) {
+  async createSubscription(@CurrentTenant() tenantId: string, @AuditActor() actor: string, @Body() body: any) {
     if (typeof body?.destinationId !== 'string' || !UUID_RE.test(body.destinationId)) throw new NotFoundException('Destination không tồn tại');
     // Thiếu/sai kiểu `name`/`template` từng lọt xuống Prisma -> PrismaClientValidationError -> 500. Chặn ở biên: 400.
     if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 255) {
@@ -457,7 +457,7 @@ export class ApiController {
 
   @Patch('subscriptions/:id')
   @RequireScope('manage:endpoints')
-  async updateSubscription(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Body() body: any) {
+  async updateSubscription(@CurrentTenant() tenantId: string, @AuditActor() actor: string, @Param('id') id: string, @Body() body: any) {
     assertUuid(id, 'Subscription');
     const data: Record<string, unknown> = {};
     if (typeof body?.name === 'string' && body.name.trim()) data.name = body.name.trim();
@@ -493,7 +493,7 @@ export class ApiController {
    */
   @Delete('subscriptions/:id')
   @RequireScope('manage:endpoints')
-  async deleteSubscription(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Query('reason') reason?: string) {
+  async deleteSubscription(@CurrentTenant() tenantId: string, @AuditActor() actor: string, @Param('id') id: string, @Query('reason') reason?: string) {
     assertUuid(id, 'Subscription');
     return this.withFkGuard(() =>
       this.withAudit(tenantId, async (repo) => {
@@ -536,7 +536,7 @@ export class ApiController {
   @RequireScope('manage:sources')
   async archiveSource(
     @CurrentTenant() tenantId: string,
-    @CurrentUser() actor: string,
+    @AuditActor() actor: string,
     @Param('id') id: string,
     @Body() body: any,
     @Req() req?: RequestWithPrincipal,
@@ -582,7 +582,7 @@ export class ApiController {
    */
   @Post('destinations/:id/archive')
   @RequireScope('manage:endpoints')
-  async archiveDestination(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Body() body: any) {
+  async archiveDestination(@CurrentTenant() tenantId: string, @AuditActor() actor: string, @Param('id') id: string, @Body() body: any) {
     assertUuid(id, 'Destination');
     return this.withAudit(tenantId, async (repo) => {
       await repo.lockFlowConfig();
@@ -607,7 +607,7 @@ export class ApiController {
   /** Lưu trữ subscription: không bao giờ khớp sự kiện mới; deliveries lịch sử giữ nguyên. */
   @Post('subscriptions/:id/archive')
   @RequireScope('manage:endpoints')
-  async archiveSubscription(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Body() body: any) {
+  async archiveSubscription(@CurrentTenant() tenantId: string, @AuditActor() actor: string, @Param('id') id: string, @Body() body: any) {
     assertUuid(id, 'Subscription');
     return this.withAudit(tenantId, async (repo) => {
       await repo.lockFlowConfig();
@@ -711,7 +711,7 @@ export class ApiController {
   @RequireScope('replay:deliveries')
   async replayDelivery(
     @CurrentTenant() tenantId: string,
-    @CurrentUser() actor: string,
+    @AuditActor() actor: string,
     @Param('id') id: string,
     @Body() body: { reason?: unknown } = {},
   ) {
@@ -822,7 +822,7 @@ export class ApiController {
   @RequireScope('replay:deliveries')
   async replayBulk(
     @CurrentTenant() tenantId: string,
-    @CurrentUser() actor: string,
+    @AuditActor() actor: string,
     @Body() body: any,
     @Res({ passthrough: true }) res?: { status(code: number): unknown },
   ) {
@@ -1016,7 +1016,7 @@ export class ApiController {
   @RequireScope('replay:deliveries')
   async renormalizeRawEvents(
     @CurrentTenant() tenantId: string,
-    @CurrentUser() actor: string,
+    @AuditActor() actor: string,
     @Body() body: { ids?: unknown; reason?: unknown },
   ) {
     const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { PrismaService } from '@hub/database';
 import { AuthModule } from '../auth/auth.module';
+import { AdminAuditModule } from '../admin/admin-audit.module';
 import { FlowController } from './flow.controller';
 import { FlowService } from './flow.service';
 import { FlowProjectScopeGuard } from './flow-scope';
@@ -12,7 +13,7 @@ import { FlowProjectScopeGuard } from './flow-scope';
  * `ModuleRef` (strict: false), lười — tránh tạo PrismaClient/pool thứ hai trong cùng tiến trình.
  */
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, AdminAuditModule],
   controllers: [FlowController],
   providers: [
     {

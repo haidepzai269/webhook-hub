@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { ALERT_RULE_CODES, ALERT_RULES, AlertRuleCode, alertTitleKey, ownerVisibleRules, ruleAudience, ALERT_EMAIL_HOURLY_CAP, DEFAULT_EMAIL_RULES, logger, MailError, MailFailureCause, MailSender, maskEmail, sampleAlertEmail } from '@hub/common';
 import { AlertPreferencesInput, OperatorAlertRow, PrismaService } from '@hub/database';
 import { hubError } from '../errors/hub-error';
+import { HUB_ACTOR } from '../auth/audit-actor';
 import { assertFlatQuery, badParam, isUuid, parseEnumParam, parsePageCursor, parseUuidParam } from '../api/list-params';
 import { parseLimit, runPage } from '../api/console-lists';
 
@@ -177,7 +178,8 @@ export async function ackAlert(store: AlertStore, rawId: string, actor: string, 
     const r = await repo.ackAlert(id, actor, now);
     if (!r.found) throw hubError('not_found');
     if (r.changed) {
-      await repo.createAuditLog({ action: 'alert.acknowledged', entityType: 'alert', entityId: id, actor });
+      // ADR-0277: audit CỦA TENANT không mang id admin (owner đọc được) — luôn 'hub'. `acknowledged_by` giữ id (đường admin) và che ở đường owner.
+      await repo.createAuditLog({ action: 'alert.acknowledged', entityType: 'alert', entityId: id, actor: HUB_ACTOR });
     }
     const a = await repo.findAlertById(id);
     return { id, state: a?.state, acknowledgedAt: a?.acknowledgedAt ?? null, acknowledgedBy: a?.acknowledgedBy ?? null, changed: r.changed };
@@ -226,7 +228,7 @@ export async function ackAllAlerts(store: AlertStore, body: unknown, q: Record<s
           action: 'alert.acknowledged_all',
           entityType: 'project',
           entityId: tenantId,
-          actor,
+          actor: HUB_ACTOR, // ADR-0277: không id admin ở audit tenant
           metadata: { count: hit.length, ids: hit },
         });
       }

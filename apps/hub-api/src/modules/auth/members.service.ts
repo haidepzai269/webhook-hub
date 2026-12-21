@@ -7,6 +7,7 @@ import { authError } from './auth-errors';
 import { newOpaqueToken, sha256Hex } from './tokens';
 import { ReqCtx } from './auth.service';
 import { UserPrincipal } from '../service-api/principal';
+import { auditActor } from './audit-actor';
 import { notifyAccessRevoked } from '../realtime/access-revocation';
 
 /** Lời mời sống 7 ngày (SPEC-auth §5.9). */
@@ -68,7 +69,7 @@ export class MembersService {
         action: 'member.invited',
         entityType: 'invitation',
         entityId: row.id,
-        actor: p.id,
+        actor: auditActor(p),
         metadata: { email: maskEmail(email), role },
       });
       return row;
@@ -88,7 +89,7 @@ export class MembersService {
   async revokeInvitation(p: UserPrincipal, projectId: string, inviteId: string, _ctx: ReqCtx): Promise<void> {
     const n = UUID_RE.test(inviteId) ? await this.prisma.identity().revokeInvite(projectId, inviteId, this.now()) : 0;
     if (n === 0) throw http(HttpStatus.NOT_FOUND, 'not_found', 'Lời mời không tồn tại');
-    await this.prisma.forTenant(projectId).createAuditLog({ action: 'invitation.revoked', entityType: 'invitation', entityId: inviteId, actor: p.id });
+    await this.prisma.forTenant(projectId).createAuditLog({ action: 'invitation.revoked', entityType: 'invitation', entityId: inviteId, actor: auditActor(p) });
   }
 
   /**
@@ -163,7 +164,7 @@ export class MembersService {
         action: 'member.role_changed',
         entityType: 'member',
         entityId: userId,
-        actor: p.id,
+        actor: auditActor(p),
         metadata: { from: current, to: role },
       });
     });
@@ -192,7 +193,7 @@ export class MembersService {
         action: 'member.removed',
         entityType: 'member',
         entityId: userId,
-        actor: p.id,
+        actor: auditActor(p),
         metadata: { role: current, self },
       });
     });

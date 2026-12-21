@@ -364,17 +364,35 @@ async function main() {
     }
   });
 
-  await run.scenario('[AU:TA15] operator mở project của người khác → 200, và audit_logs của project đó có operator.access', async () => {
+  await run.scenario('[AU:TA15] admin mở project của người khác → 200; owner A KHÔNG thấy operator.access (audit-logs, page, facets); admin thấy project.view ở GET /admin/audit; người thường 403 operator_required', async () => {
     await flushRateLimits();
     const A = await registered('ta15');
     const pa = A.body.memberships[0];
     const op = new HttpSession(API);
     const login = await op.post('/auth/login', { email: process.env.VERIFY_OPERATOR_EMAIL || 'operator@verify.local', password: process.env.VERIFY_OPERATOR_PASSWORD || 'VERIFY_ONLY_admin_password' });
     expect(login.status === 200, `operator login → ${login.status} ${login.text}`);
-    const ev = await op.get(`/api/v1/events?projectId=${pa.projectId}`);
-    expect(ev.status === 200, `operator xem events project A → ${ev.status} ${ev.text}`);
-    const audit = await A.s.get(`/api/v1/audit-logs?projectId=${pa.projectId}`);
-    expect(audit.status === 200 && audit.text.includes('operator.access'), `audit của A không có operator.access: ${audit.text.slice(0, 300)}`);
+    // S2b sẽ đóng /events cho viaOperator -> dùng route số liệu /overview ngay từ S1 (TA15 không phải sửa lần hai).
+    for (let i = 0; i < 3; i++) {
+      const ov = await op.get(`/api/v1/overview?projectId=${pa.projectId}`);
+      expect(ov.status === 200, `operator xem overview project A → ${ov.status} ${ov.text}`);
+    }
+    // owner A: không thấy dấu vết admin ở BẤT KỲ đường đọc audit nào (ADR-0277)
+    for (const path of ['audit-logs', 'audit-logs?limit=200', 'audit-logs/facets']) {
+      const r = await A.s.get(`/api/v1/${path}${path.includes('?') ? '&' : '?'}projectId=${pa.projectId}`);
+      expect(r.status === 200, `audit của A (${path}) → ${r.status} ${r.text.slice(0, 200)}`);
+      expect(!r.text.includes('operator.access'), `owner A thấy operator.access ở ${path}: ${r.text.slice(0, 300)}`);
+      expect(!r.text.includes('project.view'), `owner A thấy project.view ở ${path}`);
+    }
+    // admin: đúng MỘT dòng project.view cho project A dù gọi 3 lần
+    const feed = await op.get(`/api/v1/admin/audit?targetProjectId=${pa.projectId}&limit=50`);
+    expect(feed.status === 200, `GET /admin/audit → ${feed.status} ${feed.text.slice(0, 200)}`);
+    const views = (feed.body?.items ?? []).filter((x: any) => x.action === 'project.view' && x.targetProjectId === pa.projectId);
+    expect(views.length === 1, `admin phải thấy đúng 1 project.view cho A, thấy ${views.length}: ${feed.text.slice(0, 300)}`);
+    // người thường: 403 operator_required (chữ mới); không phiên: 401
+    const nope = await A.s.get('/api/v1/admin/audit');
+    expect(nope.status === 403 && nope.body?.error === 'operator_required' && String(nope.body?.message).includes('admin của hub'), `owner gọi /admin/audit → ${nope.status} ${nope.text.slice(0, 200)}`);
+    const anon = await new HttpSession(API).get('/api/v1/admin/audit');
+    expect(anon.status === 401, `không phiên gọi /admin/audit → ${anon.status}`);
   });
 
   await run.scenario('[AU:TA9] role: A mời B viewer (link trong thư) → B accept; B xem events 200, tạo đích 403 missing_scope, mời người 403; A nâng B developer → B tạo đích 201; A rời khi là owner duy nhất → 409 last_owner', async () => {
