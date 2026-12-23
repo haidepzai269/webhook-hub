@@ -109,7 +109,7 @@ curl -si -X PATCH "$API/api/v1/projects/$PID/members/$UID" -b cookies.txt -H "x-
 
 ## operator_required
 
-**403 (console).** `message`: "Chỉ admin của hub mới dùng được chức năng này". Chỉ **admin của hub** (operator, `users.is_operator` — chủ hub, không phải chủ project/doanh nghiệp) mới gọi được: cảnh báo `/api/v1/alerts*` và tuỳ chọn
+**403 (console).** `detail`: "Chỉ admin của hub mới dùng được chức năng này". Chỉ **admin của hub** (operator, `users.is_operator` — chủ hub, không phải chủ project/doanh nghiệp) mới gọi được: cảnh báo `/api/v1/alerts*` và tuỳ chọn
 cảnh báo `/api/v1/me/alert-preferences` (SPEC-canh-bao-nhan-dinh §5.2, ADR-169), "Đã xem" (`/alerts/:id/ack`, `ack-all`) và
 ghi đè hạn mức `PUT /api/v1/projects/:id/storage-quota` (ADR-191) và nhật ký admin `GET /api/v1/admin/audit` (ADR-277). Từ QT6 (ADR-190) **owner** đọc được `GET /api/v1/alerts`,
 `/alerts/summary` — nhưng chỉ cảnh báo dung lượng (`project.storage_*`) của project mình là owner; developer/viewer (không

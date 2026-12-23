@@ -390,7 +390,7 @@ async function main() {
     expect(views.length === 1, `admin phải thấy đúng 1 project.view cho A, thấy ${views.length}: ${feed.text.slice(0, 300)}`);
     // người thường: 403 operator_required (chữ mới); không phiên: 401
     const nope = await A.s.get('/api/v1/admin/audit');
-    expect(nope.status === 403 && nope.body?.error === 'operator_required' && String(nope.body?.message).includes('admin của hub'), `owner gọi /admin/audit → ${nope.status} ${nope.text.slice(0, 200)}`);
+    expect(nope.status === 403 && nope.body?.error === 'operator_required' && String(nope.body?.detail).includes('admin của hub'), `owner gọi /admin/audit → ${nope.status} ${nope.text.slice(0, 200)}`);
     const anon = await new HttpSession(API).get('/api/v1/admin/audit');
     expect(anon.status === 401, `không phiên gọi /admin/audit → ${anon.status}`);
   });
