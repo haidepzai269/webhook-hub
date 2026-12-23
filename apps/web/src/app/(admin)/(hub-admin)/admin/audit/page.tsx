@@ -40,6 +40,9 @@ const ALL = "__all";
 const TEXT_MAX = 64;
 const isText = (x: string) => x.length <= TEXT_MAX;
 
+const isInvalidCursor = (e: unknown) =>
+  e instanceof HubApiError && (e.body as { error?: unknown } | undefined)?.error === "invalid_cursor";
+
 /** Phụ chú của đối tượng: đường dẫn đã mở (`project.view`) hoặc giá trị trước → sau — meta chỉ có số/nhãn. */
 function metaNote(meta: unknown): string {
   if (!meta || typeof meta !== "object") return "";
@@ -219,8 +222,8 @@ function AdminAuditView() {
               ) : null}
             </>
           }
-          // Cursor hỏng trên URL: thử lại vô ích -> về trang mới nhất.
-          onRetry={() => (v.before || v.after ? url.setCursor({}) : void refetch())}
+          // Cursor hỏng trên URL: thử lại vô ích -> về trang mới nhất. Lỗi khác (mạng…) giữ nguyên trang đang xem.
+          onRetry={() => (isInvalidCursor(error) ? url.setCursor({}) : void refetch())}
         />
       )}
       {empty && (

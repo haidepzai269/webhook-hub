@@ -152,7 +152,7 @@ export function AccountTopBar({ demo = false }: { demo?: boolean }) {
   const sectionKey = SECTION_KEY[path] ?? "page.projects.home.title";
   const back = backToProjectLink(projectId, me);
   const onProjects = path === ACCOUNT_ROUTES.projects;
-  const nav = accountNavEntries(me ?? (demo ? { user: { isOperator: true } } : null), path);
+  const nav = accountNavEntries(me ?? (demo ? { user: { isOperator: true } } : null), path).filter((i) => !demo || i.id !== "admin");
   const backLabel = back.projectName
     ? t("nav.account.back-to-project", { name: back.projectName })
     : projectId

@@ -10,7 +10,7 @@ import {
   Users,
 } from "lucide-react";
 
-import type { MessageKey } from "@/lib/i18n/dictionary";
+import type { MessageKey } from "../../lib/i18n/dictionary";
 
 /**
  * Mục sidebar khu admin (SPEC-admin-console §5.0). Khoá `hubadmin.nav.group.<id>` / `hubadmin.nav.item.<id>`.
