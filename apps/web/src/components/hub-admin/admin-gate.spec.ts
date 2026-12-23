@@ -22,4 +22,12 @@ describe("[AD:S2-7] AdminGuard (khu admin)", () => {
     expect(layout.indexOf("{children}")).toBeGreaterThan(layout.indexOf("<AdminGuard>"));
     expect(layout.indexOf("<AdminSidebar")).toBeGreaterThan(layout.indexOf("<AdminGuard>"));
   });
+
+  it("khu admin không nối socket dự án (tránh ghi project.view oan); header không kéo chuông/badge/banner", () => {
+    const layout = fs.readFileSync(path.join(__dirname, "../../app/(admin)/(hub-admin)/admin/layout.tsx"), "utf8");
+    expect(layout).toContain("<AuthGuard realtime={false}>");
+    for (const file of ["admin-header.tsx", "../../app/(admin)/(hub-admin)/admin/layout.tsx"]) {
+      expect(fs.readFileSync(path.join(__dirname, file), "utf8")).not.toMatch(/import .*(AlertBell|RealtimeBadge|AlertBanner|AlertNotifier|StorageBanner)/);
+    }
+  });
 });

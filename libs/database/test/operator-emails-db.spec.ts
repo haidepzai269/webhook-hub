@@ -36,6 +36,7 @@ describeDb('[AD:S2-5] OPERATOR_EMAILS (Postgres)', () => {
     expect(count).toEqual({ promoted: 2, already: 0, not_found: 1, unverified: 1, no_password: 1 });
     expect(await flags()).toEqual({ [mail('a')]: true, [mail('b')]: true, [mail('unverified')]: false, [mail('oauth')]: false, [mail('old')]: true });
     expect(logs.join('\n')).toContain('no_password');
+    expect(logs.join('\n')).toContain('bỏ 1 mục không phải email');
     expect(logs.join('\n')).not.toContain(mail('oauth'));
   });
 

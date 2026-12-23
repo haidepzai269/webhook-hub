@@ -25,7 +25,11 @@ export async function promoteOperatorsFromEnv(
   log: { info: (m: string) => void; warn: (m: string) => void },
 ): Promise<Record<PromoteOperatorResult, number>> {
   const count: Record<PromoteOperatorResult, number> = { promoted: 0, already: 0, not_found: 0, unverified: 0, no_password: 0 };
-  for (const email of operatorEmailsFromEnv(env)) {
+  const emails = operatorEmailsFromEnv(env);
+  // Mục sai khuôn (vd ngăn bằng `;`) không được biến mất im lặng — chỉ báo SỐ, không in nội dung.
+  const given = new Set((env.OPERATOR_EMAILS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+  if (given.size > emails.length) log.warn(`OPERATOR_EMAILS: bỏ ${given.size - emails.length} mục không phải email (ngăn cách bằng dấu phẩy)`);
+  for (const email of emails) {
     const result = await identity.promoteOperator(email);
     count[result]++;
     if (result === 'promoted') log.info(`OPERATOR_EMAILS: đã cấp quyền admin cho ${mask(email)}`);

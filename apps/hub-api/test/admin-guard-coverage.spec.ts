@@ -33,7 +33,6 @@ const controllersIn = (file: string): Type[] =>
   Object.values(require(file) as Record<string, unknown>).filter(
     (v): v is Type => typeof v === 'function' && Reflect.getMetadata(PATH_METADATA, v) !== undefined,
   );
-const adminPathOf = (c: Type) => /(^|\/)admin(\/|$)/.test(String(Reflect.getMetadata(PATH_METADATA, c)));
 const DISCOVERED = files(ADMIN_DIR, '.ts').flatMap(controllersIn);
 
 const NORMAL = '11111111-1111-1111-1111-111111111111';
@@ -131,8 +130,9 @@ describe('[AD:S2-12] mọi route khu admin có SessionGuard + OperatorGuard', ()
     const outside = files(SRC, '.controller.ts')
       .filter((f) => !f.startsWith(ADMIN_DIR + path.sep))
       .flatMap(controllersIn)
-      .filter(adminPathOf);
-    expect(outside.map((c) => c.name)).toEqual([]);
+      .flatMap(routesOf)
+      .filter((r) => /(^|\/)admin(\/|$)/.test(r.url)); // path LỚP + method: `@Controller('api/v1')` + `@Get('admin/x')` cũng bị bắt
+    expect(outside.map((r) => r.name)).toEqual([]);
   });
 
   it('gọi thật từng route: không phiên 401, người thường 403 operator_required, admin thiếu CSRF 403 csrf_failed', async () => {

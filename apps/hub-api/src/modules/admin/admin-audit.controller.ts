@@ -3,11 +3,14 @@ import { PrismaService } from '@hub/database';
 import { SessionGuard } from '../auth/session.guard';
 import { OperatorGuard } from '../console/operator.guard';
 import { NoProjectScope } from '../service-api/require-scope.decorator';
+import { hubError } from '../errors/hub-error';
 import {
   assertFlatQuery,
   badParam,
   isAuditId,
   parsePageCursor,
+  type Keyset,
+  type PageDir,
   parseTextParam,
   parseTimeRange,
   parseUuidParam,
@@ -44,6 +47,16 @@ function parseLimit(raw: unknown): number {
   return n;
 }
 
+/** Cursor hỏng -> 400 `invalid_cursor` (story S2), không phải `bad_request` chung. */
+function parseCursor(before: string | undefined, after: string | undefined): { dir: PageDir; cursor?: Keyset } {
+  try {
+    return parsePageCursor(before, after, isAuditId);
+  } catch {
+    const field = after ? 'after' : 'before';
+    throw hubError('invalid_cursor', { field }, 'Cursor không hợp lệ — quay về trang mới nhất');
+  }
+}
+
 /**
  * Admin S1/S2 (SPEC-admin-console §4.1): `GET /api/v1/admin/audit` — nhật ký admin, keyset `(at, id)` mới -> cũ. CHỈ admin
  * (`OperatorGuard`); người thường 403 `operator_required`, không phiên 401 (SessionGuard). Trả đúng các cột của §4.1 —
@@ -59,8 +72,8 @@ export class AdminAuditController {
   async list(@Query() q: AdminAuditQuery) {
     assertFlatQuery(q);
     const limit = parseLimit(q?.limit);
-    if (q?.cursor && (q.before || q.after)) throw badParam('cursor', 'Chỉ truyền một trong cursor / before / after');
-    const { dir, cursor } = parsePageCursor(q?.before || q?.cursor || undefined, q?.after || undefined, isAuditId);
+    if ((q?.cursor && (q.before || q.after)) || (q?.before && q.after)) throw badParam('cursor', 'Chỉ truyền một trong cursor / before / after');
+    const { dir, cursor } = parseCursor(q?.before || q?.cursor || undefined, q?.after || undefined);
     const action = q?.action || undefined;
     if (action && !ACTION_RE.test(action)) throw badParam('action', 'action không hợp lệ');
     const rows = await this.prisma.adminAudit().page({

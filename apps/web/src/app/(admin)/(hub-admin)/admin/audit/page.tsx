@@ -219,7 +219,8 @@ function AdminAuditView() {
               ) : null}
             </>
           }
-          onRetry={() => void refetch()}
+          // Cursor hỏng trên URL: thử lại vô ích -> về trang mới nhất.
+          onRetry={() => (v.before || v.after ? url.setCursor({}) : void refetch())}
         />
       )}
       {empty && (

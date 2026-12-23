@@ -386,7 +386,7 @@ async function main() {
     // admin: đúng MỘT dòng project.view cho project A dù gọi 3 lần
     const feed = await op.get(`/api/v1/admin/audit?targetProjectId=${pa.projectId}&limit=50`);
     expect(feed.status === 200, `GET /admin/audit → ${feed.status} ${feed.text.slice(0, 200)}`);
-    const views = (feed.body?.items ?? []).filter((x: any) => x.action === 'project.view' && x.targetProjectId === pa.projectId);
+    const views = (feed.body?.items ?? []).filter((x: any) => x.action === 'project.view'); // đã lọc theo project ở query; DTO (§4.1) không trả id
     expect(views.length === 1, `admin phải thấy đúng 1 project.view cho A, thấy ${views.length}: ${feed.text.slice(0, 300)}`);
     // người thường: 403 operator_required (chữ mới); không phiên: 401
     const nope = await A.s.get('/api/v1/admin/audit');

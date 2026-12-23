@@ -52,7 +52,8 @@ export function AccountMenu({ demo = false, variant = "console" }: { demo?: bool
   const name = me?.user.name || (demo ? "Admin (demo)" : "");
   const email = me?.user.email ?? (demo ? "admin@demo.local" : "");
   // Demo (không /auth/me): hiện như người vận hành để xem đủ bố cục; link thật vẫn qua AuthGuard.
-  const items = accountMenuItems(me ?? (demo ? { user: { isOperator: true } } : null));
+  // Demo không có phiên thật -> không mời vào khu admin (sẽ bị đẩy về /login).
+  const items = accountMenuItems(me ?? (demo ? { user: { isOperator: true } } : null)).filter((i) => !demo || i.id !== "admin");
   const logout = () => {
     void serverLogout().finally(() => window.location.replace("/login"));
   };

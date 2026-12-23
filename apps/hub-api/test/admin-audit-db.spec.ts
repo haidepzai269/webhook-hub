@@ -275,7 +275,7 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
     expect(first.items[0]).toMatchObject({ actorEmail: `ad-op-${run}@t.vn` });
     await expect(ctrl.list({ limit: '0' })).rejects.toMatchObject({ status: 400 });
     await expect(ctrl.list({ limit: '101' })).rejects.toMatchObject({ status: 400 });
-    await expect(ctrl.list({ cursor: 'rac' })).rejects.toMatchObject({ status: 400 });
+    await expect(ctrl.list({ cursor: 'rac' })).rejects.toMatchObject({ status: 400, response: { error: 'invalid_cursor' } });
   });
 
   it('[AD:S2-3] GET /admin/audit: lọc actor/action/target/from-to, ẩn project.view, ký tự đại diện là chữ thường', async () => {
@@ -301,12 +301,17 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
   });
 
   it('[AD:S2-4] GET /admin/audit: after= quay lại trang mới hơn đúng dòng đã qua', async () => {
+    for (const n of [1, 2, 3]) await svc.adminAudit().insert({ actorId: admin, action: 'signal.seen', targetKind: 'signal', targetLabel: `page-${n}` });
     const ctrl = new AdminAuditController(svc);
     const first = await ctrl.list({ actorId: admin, limit: '1' });
     expect(first.prevCursor).toBeNull();
     const second = await ctrl.list({ actorId: admin, limit: '1', before: first.nextCursor! });
-    const back = await ctrl.list({ actorId: admin, limit: '1', after: second.prevCursor! });
-    expect(back.items[0].id).toBe(first.items[0].id);
-    expect(back.prevCursor).toBeNull();
+    const third = await ctrl.list({ actorId: admin, limit: '1', before: second.nextCursor! });
+    // từ trang 3 quay lại PHẢI ra trang 2 (liền kề), không phải trang mới nhất — bắt lỗi sắp sai chiều
+    const back = await ctrl.list({ actorId: admin, limit: '1', after: third.prevCursor! });
+    expect(back.items[0].id).toBe(second.items[0].id);
+    const top = await ctrl.list({ actorId: admin, limit: '1', after: back.prevCursor! });
+    expect(top.items[0].id).toBe(first.items[0].id);
+    expect(top.prevCursor).toBeNull();
   });
 });
