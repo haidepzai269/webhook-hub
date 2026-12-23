@@ -8,7 +8,10 @@ import { ProjectsController } from '../src/modules/console/projects.controller';
 import { StorageController } from '../src/modules/storage/storage.controller';
 import { AdminAuditService } from '../src/modules/admin/admin-audit.service';
 import { AdminAuditController } from '../src/modules/admin/admin-audit.controller';
-import { ackAlert } from '../src/modules/alerts/alerts-api';
+import { ackAlert, ackAllAlerts } from '../src/modules/alerts/alerts-api';
+import { ConsoleEndpointsController } from '../src/modules/console/endpoints.controller';
+import { SourceConnectionsController } from '../src/modules/console/source-connections.controller';
+import { MembersService } from '../src/modules/auth/members.service';
 import { REQUIRE_SCOPE_KEY } from '../src/modules/service-api/require-scope.decorator';
 
 /**
@@ -58,6 +61,11 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
     await owner.storageCleanJob.deleteMany({ where: { tenantId: { in: [X, Y] } } });
     await owner.alert.deleteMany({ where: { tenantId: { in: [X, Y] } } });
     await owner.auditLog.deleteMany({ where: { tenantId: { in: [X, Y] } } });
+    await owner.emailToken.deleteMany({ where: { tenantId: { in: [X, Y] } } });
+    await owner.subscription.deleteMany({ where: { tenantId: { in: [X, Y] } } });
+    await owner.destination.deleteMany({ where: { tenantId: { in: [X, Y] } } });
+    await owner.apiKey.deleteMany({ where: { tenantId: { in: [X, Y] } } });
+    await owner.source.deleteMany({ where: { tenantId: { in: [X, Y] } } });
     await owner.projectMember.deleteMany({ where: { tenantId: { in: [X, Y] } } });
     await owner.user.deleteMany({ where: { id: { in: users } } });
     await owner.project.deleteMany({ where: { id: { in: [X, Y] } } });
@@ -197,6 +205,54 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
     await owner.alert.create({ data: { id: A2, tenantId: X, rule: 'destination.failing', severity: 'warning', subjectType: 'destination', subjectId: randomUUID(), openedAt: new Date(), lastSeenAt: new Date(), facts: {} } });
     const again = await svc.ownerAlertsAcrossTenants(member, ['destination.failing'], { limit: 10, dir: 'older' } as any);
     expect(again.find((a) => a.id === A2)!.acknowledgedBy).toBeNull();
+  });
+
+  /** Admin không-thành-viên đi qua guard thật (đặt cờ viaOperator) rồi trả request cho test gọi controller. */
+  const asOutsideAdmin = async (scope: string) => {
+    const req = reqFor(principal(admin, true), X, 'POST', '/x');
+    await new ProjectScopeGuard(svc, new Reflector(), new AdminAuditService(svc)).canActivate(gctx(req, scope));
+    return req;
+  };
+  const actorsOf = async (actions: string[]) =>
+    (await owner.auditLog.findMany({ where: { tenantId: X, action: { in: actions } }, select: { action: true, actor: true } })).map((r) => `${r.action}=${r.actor}`).sort();
+
+  it("actor='hub' ở api_key.created/revoked, endpoint create/verify/rotate (không user:hub) và ack-all", async () => {
+    const projects = new ProjectsController(svc);
+    const kreq = await asOutsideAdmin('manage:keys');
+    const key = await projects.createKey(kreq, auditActorOf(ProjectsController.prototype, 'createKey', kreq), X, { serviceName: `svc-${run}`, scopes: ['publish:events'] });
+    await projects.revokeKey(auditActorOf(ProjectsController.prototype, 'revokeKey', kreq), X, key.id);
+
+    const endpoints = new ConsoleEndpointsController(svc, { challenge: async () => ({ verification: 'VERIFIED', verificationError: null }) } as any);
+    const ereq = await asOutsideAdmin('manage:endpoints');
+    const made = await endpoints.create(X, auditActorOf(ConsoleEndpointsController.prototype, 'create', ereq), { name: `ep-${run}`, url: 'https://example.com/hook', eventTypes: ['payment.received'] });
+    const epId = (made.endpoint as any).id;
+    await endpoints.verify(X, auditActorOf(ConsoleEndpointsController.prototype, 'verify', ereq), epId);
+    await endpoints.rotateSecret(X, auditActorOf(ConsoleEndpointsController.prototype, 'rotateSecret', ereq), epId);
+
+    const alertId = randomUUID();
+    await owner.alert.create({ data: { id: alertId, tenantId: X, rule: 'destination.failing', severity: 'warning', subjectType: 'destination', subjectId: randomUUID(), openedAt: new Date(), lastSeenAt: new Date(), facts: {} } });
+    await ackAllAlerts(svc, { ids: [alertId] }, {}, admin);
+
+    const got = await actorsOf(['api_key.created', 'api_key.revoked', 'endpoint.create', 'endpoint.verified', 'endpoint.secret_rotated', 'subscription.create', 'alert.acknowledged_all']);
+    expect(got.length).toBeGreaterThanOrEqual(8);
+    expect(got.filter((x) => !x.endsWith('=hub'))).toEqual([]);
+    // mọi route kết nối provider đọc actor qua @AuditActor() (gọi thật cần PayOS/Stripe)
+    const creq = await asOutsideAdmin('manage:sources');
+    for (const m of ['connect', 'connectExisting', 'retry', 'disconnect', 'deleteCredentials']) {
+      expect(auditActorOf(SourceConnectionsController.prototype, m, creq)).toBe('hub');
+    }
+  });
+
+  it("lời mời do admin không-thành-viên gửi: owner thấy invitedBy 'hub', không thấy id admin; lời mời của thành viên giữ id; DB giữ id gốc", async () => {
+    const members = new MembersService(svc, { send: async () => undefined } as any, { webPublicUrl: '' } as any);
+    const areq = await asOutsideAdmin('manage:members');
+    const byAdmin = await members.invite(areq.principal, X, { email: `inv-a-${run}@t.vn`, role: 'viewer' }, {} as any);
+    const byMember = await members.invite({ ...principal(member, false), viaOperator: false }, X, { email: `inv-m-${run}@t.vn`, role: 'viewer' }, {} as any);
+    const list = await members.listInvitations(X);
+    expect(list.find((i) => i.id === byAdmin.id)!.invitedBy).toBe('hub');
+    expect(list.find((i) => i.id === byMember.id)!.invitedBy).toBe(member);
+    expect(JSON.stringify(list)).not.toContain(admin);
+    expect((await owner.emailToken.findUnique({ where: { id: byAdmin.id } }))!.invitedBy).toBe(admin); // accept còn cần id thật
   });
 
   it('thành viên thật ghi audit tenant với id thật của mình (không đổi)', async () => {
