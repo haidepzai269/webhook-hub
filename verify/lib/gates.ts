@@ -173,6 +173,10 @@ export const REPO_SUBCLASS_ALLOWED: readonly string[] = [
 /** ADR-267: README đóng băng ở số này; ADR mới là file riêng `docs/adr/NNNN-<slug>.md`. */
 export const ADR_FROZEN_MAX = 266;
 
+/** Admin S2: thư mục của khu admin (web) và của các API khu admin / góp ý / thông báo. Thư mục mới nằm sẵn trong mẫu. */
+const ADMIN_WEB_DIRS = /^apps\/web\/src\/(app\/\(admin\)\/\(hub-admin\)|components\/(hub-admin|hub-notices|feedback))\//;
+const ADMIN_API_DIRS = /^apps\/hub-api\/src\/modules\/(admin|feedback|notices)\//;
+
 /**
  * Luật `adr-unique` (ADR-267). Nhận README + mọi file `docs/adr/**.md`; trả vi phạm. Thuần để test không cần đĩa.
  * Thông báo nêu số lớn nhất hiện có và số kế tiếp nên dùng (nhánh vào sau đổi tên file + số trong file).
@@ -475,6 +479,44 @@ export const GATES: Gate[] = [
       const n = files.reduce((sum, f) => sum + f.text.replace(/\r?\n$/, '').split(/\r?\n/).length, 0);
       return n > 600 ? [{ file: 'apps/shop/src', line: n, text: `${n} dòng > 600` }] : [];
     },
+  },
+  {
+    id: 'admin-cross-tenant',
+    rule: 'Escape hatch xuyên tenant của khu admin `admin…AcrossTenants(` chỉ được gọi ở apps/hub-api/src/modules/admin/ và khai ở prisma.service.ts',
+    source: 'SPEC-admin-console §4.0/§11.6, ADR-0276 (job tín hiệu ở hub-worker: S6 mở rộng)',
+    include: (f) => isSrc(f) && f !== 'libs/database/src/prisma.service.ts' && !f.startsWith('apps/hub-api/src/modules/admin/'),
+    check: grepLines(/\badmin[A-Z]\w*AcrossTenants\s*\(/, { skipComments: true }),
+  },
+  {
+    id: 'hubadmin-no-operator-word',
+    rule: 'Khu admin không hiển thị chữ "operator" (tên biến isOperator / useIsOperator / OperatorGuard / operator_required được phép)',
+    source: 'SPEC-admin-console §11.6, ADR-275',
+    include: (f) => !isSpec(f) && (ADMIN_WEB_DIRS.test(f) || f === 'apps/web/src/lib/i18n/messages/hub-admin.ts'),
+    check: grepLines(/operator/i, { skipComments: true, transform: (ln) => ln.replace(/\b(useIsOperator|isOperator|OperatorGuard|operator_required)\b/g, '') }),
+  },
+  {
+    id: 'hubadmin-no-literal-color',
+    rule: 'Khu admin chỉ dùng token màu (bg-background, var(--…)) — không #hex, rgb()/hsl()/oklch(), bg-white, text-gray-900…',
+    source: 'SPEC-admin-console §9.1, ADR-0284',
+    include: (f) => !isSpec(f) && ADMIN_WEB_DIRS.test(f),
+    check: grepLines(
+      /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b|\b(?:rgba?|hsla?|oklch|oklab)\(|\b(?:bg|text|border|ring|fill|stroke|from|to|via|outline|shadow|decoration|divide|accent|caret)-(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})\b|\b(?:color|background(?:Color)?|borderColor)\s*:\s*['"](?!var\(|inherit|transparent|currentColor)[a-z]+['"]/,
+      { skipComments: true },
+    ),
+  },
+  {
+    id: 'no-dangerous-html',
+    rule: 'Khu admin / góp ý / thông báo không dùng dangerouslySetInnerHTML (nội dung người dùng chỉ hiện dạng chữ)',
+    source: 'SPEC-admin-console §10.2',
+    include: (f) => !isSpec(f) && (ADMIN_WEB_DIRS.test(f) || ADMIN_API_DIRS.test(f)),
+    check: grepLines(new RegExp('dangerouslySet' + 'InnerHTML'), { skipComments: true }),
+  },
+  {
+    id: 'no-redis-in-admin',
+    rule: 'API admin / góp ý / thông báo không dùng Redis (ngân sách R1; rate limit đếm bằng Postgres)',
+    source: 'SPEC-admin-console §4.4.2/§11.6',
+    include: (f) => isSrc(f) && ADMIN_API_DIRS.test(f),
+    check: grepLines(/redis/i, { skipComments: true }),
   },
   {
     id: 'adr-unique',

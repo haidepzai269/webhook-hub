@@ -7,7 +7,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { cn } from "cn";
-import { ArrowLeft, BellRing, FolderKanban, LogOut, Settings, Settings2 } from "lucide-react";
+import { ArrowLeft, BellRing, FolderKanban, LogOut, Settings, Settings2, ShieldCheck } from "lucide-react";
 
 import { DisplaySettings } from "@/components/admin/display-settings";
 import { AlertBell } from "@/components/alerts/alert-bell";
@@ -39,13 +39,14 @@ import { useProjectStore } from "@/lib/hub/project-store";
 import type { MessageKey } from "@/lib/i18n/dictionary";
 import { useT } from "@/lib/i18n/use-t";
 
-const ACCOUNT_ICON: Record<AccountMenuId, typeof BellRing> = { alerts: BellRing, settings: Settings };
+const ACCOUNT_ICON: Record<AccountMenuId, typeof BellRing> = { alerts: BellRing, settings: Settings, admin: ShieldCheck };
 
 /**
  * Menu tài khoản (avatar) — tầng TÀI KHOẢN (ADR-234/237), dùng chung ở thanh trên của dashboard dự án lẫn `/projects`,
- * `/alerts`, `/settings`. Nhóm "Xuyên dự án" (Cảnh báo, Cài đặt) hiện theo vai trò — `accountMenuItems` (hàm thuần).
+ * `/alerts`, `/settings`. Nhóm "Xuyên dự án" (Cảnh báo, Cài đặt, Khu admin) hiện theo vai trò — `accountMenuItems` (hàm thuần).
+ * `variant="admin"` (header khu admin, SPEC-admin-console §9.4): chỉ tên + email, "Về console", "Đăng xuất".
  */
-export function AccountMenu({ demo = false }: { demo?: boolean }) {
+export function AccountMenu({ demo = false, variant = "console" }: { demo?: boolean; variant?: "console" | "admin" }) {
   const t = useT();
   const me = useMeStore((s) => s.me);
   const name = me?.user.name || (demo ? "Admin (demo)" : "");
@@ -80,19 +81,30 @@ export function AccountMenu({ demo = false }: { demo?: boolean }) {
           <span className="truncate font-normal text-muted-foreground text-xs">{email}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem className="cursor-pointer" asChild>
-          <Link href={demo ? `${ACCOUNT_ROUTES.projects}?demo=1` : ACCOUNT_ROUTES.projects}>
-            <FolderKanban />
-            {t("page.projects.home.all-projects")}
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem className="cursor-pointer" asChild>
-          <Link href="/dashboard/projects">
-            <Settings2 />
-            {t("page.projects.home.manage")}
-          </Link>
-        </DropdownMenuItem>
-        {items.length > 0 && (
+        {variant === "admin" ? (
+          <DropdownMenuItem className="cursor-pointer" asChild>
+            <Link href={ACCOUNT_ROUTES.projects}>
+              <ArrowLeft />
+              {t("hubadmin.back-to-console")}
+            </Link>
+          </DropdownMenuItem>
+        ) : (
+          <>
+            <DropdownMenuItem className="cursor-pointer" asChild>
+              <Link href={demo ? `${ACCOUNT_ROUTES.projects}?demo=1` : ACCOUNT_ROUTES.projects}>
+                <FolderKanban />
+                {t("page.projects.home.all-projects")}
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem className="cursor-pointer" asChild>
+              <Link href="/dashboard/projects">
+                <Settings2 />
+                {t("page.projects.home.manage")}
+              </Link>
+            </DropdownMenuItem>
+          </>
+        )}
+        {variant === "console" && items.length > 0 && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>

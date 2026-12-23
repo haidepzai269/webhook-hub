@@ -137,7 +137,7 @@ export function refreshSession(): Promise<boolean> {
  * Route KHÔNG theo project (server đánh dấu `@NoProjectScope`): danh sách project của mình; cảnh báo XUYÊN project của
  * operator (CB3 — lọc project bằng `?project=`, không phải `projectId`); tuỳ chọn gắn NGƯỜI (`/api/v1/me/*`).
  */
-const UNSCOPED_PREFIXES = ["/api/v1/projects", "/api/v1/alerts", "/api/v1/me/"];
+const UNSCOPED_PREFIXES = ["/api/v1/projects", "/api/v1/alerts", "/api/v1/me/", "/api/v1/admin/"];
 
 /**
  * AU3: mọi route `/api/v1/*` theo MỘT project (server: thiếu -> 400 project_required). Gắn project đang chọn nếu path

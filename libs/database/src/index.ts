@@ -3,6 +3,7 @@ export * from './tenant-scoped.repository';
 export * from './constants';
 export * from './identity.repository';
 export * from './admin-audit.repository';
+export * from './operator-emails';
 
 import { getMasterKey } from './constants';
 import { TenantScopedRepository } from './tenant-scoped.repository';

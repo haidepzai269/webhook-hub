@@ -54,6 +54,8 @@ export interface SessionRow {
   absoluteExpiresAt: Date;
 }
 
+export type PromoteOperatorResult = 'promoted' | 'already' | 'not_found' | 'unverified' | 'no_password';
+
 /**
  * SPEC-auth §5.1: chỗ DUY NHẤT chạm bảng danh tính (`users`, `project_members`, `auth_sessions`, `email_tokens`,
  * `auth_audit`, và tạo `projects` cho người dùng). Các bảng này được tra TRƯỚC khi biết tenant nên không đi qua
@@ -148,6 +150,22 @@ export class IdentityRepository {
       where: { id: existing.id },
       data: { isOperator: true, emailVerifiedAt: existing.emailVerifiedAt ?? now },
     });
+  }
+
+  /**
+   * Admin S2 (ADR-0276): thăng cấp MỘT user có sẵn lên admin theo `OPERATOR_EMAILS`. Điều kiện nằm trong WHERE của
+   * chính câu UPDATE (không đọc-rồi-ghi): email đã xác minh VÀ đã có `passwordHash`. Không tạo user, không giáng cấp.
+   */
+  async promoteOperator(email: string): Promise<PromoteOperatorResult> {
+    const { count } = await this.db.user.updateMany({
+      where: { email, isOperator: false, emailVerifiedAt: { not: null }, passwordHash: { not: null } },
+      data: { isOperator: true },
+    });
+    if (count > 0) return 'promoted';
+    const user = await this.db.user.findUnique({ where: { email }, select: { isOperator: true, emailVerifiedAt: true } });
+    if (!user) return 'not_found';
+    if (user.isOperator) return 'already';
+    return user.emailVerifiedAt ? 'no_password' : 'unverified';
   }
 
   // ---------------------------------------------------------------- projects + membership

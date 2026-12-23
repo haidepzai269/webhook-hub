@@ -42,7 +42,9 @@ function Body({ alert: a, subjectName, onClose }: { alert: AlertView; subjectNam
   const actions = alertActions(a);
   const resolved = a.state === "RESOLVED";
   let who: string | null = null;
-  if (a.acknowledgedBy) who = a.acknowledgedBy === me ? t("page.alerts.sheet.you") : shortId(a.acknowledgedBy, 8);
+  // Admin S1 (ADR-0277): đường của owner trả `hub` thay id admin -> hiện nhãn đọc được.
+  if (a.acknowledgedBy === "hub") who = t("page.alerts.sheet.by-hub");
+  else if (a.acknowledgedBy) who = a.acknowledgedBy === me ? t("page.alerts.sheet.you") : shortId(a.acknowledgedBy, 8);
 
   const timeline: { label: string; at: string | null; done: boolean }[] = [
     { label: t("page.alerts.sheet.opened"), at: a.openedAt, done: true },

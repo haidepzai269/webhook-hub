@@ -5,9 +5,9 @@
  */
 import type { MessageKey } from "../i18n/dictionary";
 
-export const ACCOUNT_ROUTES = { projects: "/projects", alerts: "/alerts", settings: "/settings" } as const;
+export const ACCOUNT_ROUTES = { projects: "/projects", alerts: "/alerts", settings: "/settings", admin: "/admin" } as const;
 
-export type AccountMenuId = "alerts" | "settings";
+export type AccountMenuId = "alerts" | "settings" | "admin";
 
 export interface AccountMenuEntry {
   id: AccountMenuId;
@@ -25,6 +25,7 @@ export interface AccountMeLike {
  * Mục tầng tài khoản theo vai trò — giữ đúng điều kiện cũ của sidebar:
  * - Cảnh báo: operator (mọi cảnh báo) HOẶC owner của ít nhất một dự án (chỉ cảnh báo dung lượng dự án mình — ADR-190).
  * - Cài đặt: chỉ operator (hiện chỉ có email cảnh báo — CB5).
+ * - Khu admin (`/admin`, Admin S2): chỉ admin (`isOperator`).
  */
 export function accountMenuItems(me: AccountMeLike | null | undefined): AccountMenuEntry[] {
   if (!me) return [];
@@ -33,6 +34,7 @@ export function accountMenuItems(me: AccountMeLike | null | undefined): AccountM
   const items: AccountMenuEntry[] = [];
   if (operator || owner) items.push({ id: "alerts", titleKey: "nav.item.alerts", url: ACCOUNT_ROUTES.alerts });
   if (operator) items.push({ id: "settings", titleKey: "nav.item.settings", url: ACCOUNT_ROUTES.settings });
+  if (operator) items.push({ id: "admin", titleKey: "nav.item.admin", url: ACCOUNT_ROUTES.admin });
   return items;
 }
 

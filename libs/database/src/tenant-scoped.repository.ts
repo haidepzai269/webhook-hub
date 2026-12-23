@@ -1,4 +1,4 @@
-import { BUCKET_MAX_AGE_DAYS, DEFAULT_STORAGE_POLICIES, eventTypeCandidates, levelFor, parseStorageLevel } from '@hub/common';
+import { BUCKET_MAX_AGE_DAYS, DEFAULT_STORAGE_POLICIES, eventTypeCandidates, levelFor, parseStorageLevel, escapeLike } from '@hub/common';
 import { PrismaClient, Destination, Delivery, Prisma, CircuitState, Source, SourceSecret } from '@prisma/client';
 import { IN_FLIGHT_DELIVERY_STATUSES } from './constants';
 
@@ -2496,10 +2496,6 @@ export interface DeadDeliveryRef {
 }
 
 /** `%` `_` `\` trong chuỗi người dùng gõ là ký tự thường, không phải wildcard của ILIKE. */
-function escapeLike(s: string) {
-  return s.replace(/[\\%_]/g, (c) => '\\' + c);
-}
-
 export interface PollEventsOptions {
   after: bigint;
   limit: number;
