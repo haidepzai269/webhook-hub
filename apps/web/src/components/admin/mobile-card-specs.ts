@@ -39,6 +39,13 @@ export const AUDIT_MOBILE_CARD: MobileCardSpec = {
   wide: ["entity", "reason"],
 };
 
+/** Admin S2: thẻ nhật ký admin dưới `md` — hành động làm tiêu đề; thời điểm, admin / đối tượng, lý do. */
+export const ADMIN_AUDIT_MOBILE_CARD: MobileCardSpec = {
+  title: "action",
+  meta: ["at", "actor", "target", "reason"],
+  wide: ["target", "reason"],
+};
+
 /** ADR-261 (pha 2): thẻ dự án dưới `md` — tên làm tiêu đề, môi trường làm huy hiệu; slug, vai trò, dung lượng, hạn mức / nút Chọn. */
 export const PROJECT_MOBILE_CARD: MobileCardSpec = {
   title: "name",

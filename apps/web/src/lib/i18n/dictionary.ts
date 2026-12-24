@@ -37,6 +37,7 @@ import { common } from "./messages/common";
 import { errors } from "./messages/errors";
 import { flow } from "./messages/flow";
 import { header } from "./messages/header";
+import { hubAdmin } from "./messages/hub-admin";
 import { insights } from "./messages/insights";
 import { journey } from "./messages/journey";
 import { layout } from "./messages/layout";
@@ -92,6 +93,7 @@ const NAMESPACES = {
     ...pageSettings.vi,
     ...pageStorage.vi,
     ...traffic.vi,
+    ...hubAdmin.vi,
   },
   en: {
     ...common.en,
@@ -123,6 +125,7 @@ const NAMESPACES = {
     ...pageSettings.en,
     ...pageStorage.en,
     ...traffic.en,
+    ...hubAdmin.en,
   },
 } satisfies Record<Locale, unknown>;
 

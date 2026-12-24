@@ -50,6 +50,16 @@ describe("i18n dictionary", () => {
     }
   });
 
+  it("mọi id nhóm/mục trong admin-sidebar-items.ts có khoá hubadmin.nav.group.<id> / hubadmin.nav.item.<id> (vi + en)", () => {
+    const src = fs.readFileSync(path.join(__dirname, "../../components/hub-admin/admin-sidebar-items.ts"), "utf8");
+    const pairs = [...src.matchAll(/id: "([\w-]+)",\s*(labelKey|titleKey): "([\w.-]+)"/g)];
+    expect(pairs.length).toBe(11); // 3 nhóm + 8 mục (SPEC-admin-console §5.0)
+    for (const [, id, kind, key] of pairs) {
+      expect(key).toBe(`hubadmin.nav.${kind === "labelKey" ? "group" : "item"}.${id}`);
+      for (const locale of LOCALES) expect(Object.keys(DICTIONARIES[locale])).toContain(key);
+    }
+  });
+
   it("en không chứa dấu tiếng Việt (trừ tên ngôn ngữ viết bằng chính nó)", () => {
     const allow = new Set<string>(["common.language.vi"]);
     for (const [key, value] of Object.entries(DICTIONARIES.en)) {

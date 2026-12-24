@@ -1,4 +1,5 @@
 import { Prisma, PrismaClient } from '@prisma/client';
+import { escapeLike } from '@hub/common';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -37,10 +38,20 @@ export interface AdminAuditRow {
 
 export interface AdminAuditFilter {
   limit: number;
-  /** Keyset `(at, id)`: trang CŨ HƠN cursor. */
+  /** Keyset `(at, id)`: trang CŨ HƠN cursor (`dir: 'older'`, mặc định) hoặc MỚI HƠN (`'newer'`, trả tăng dần). */
   cursor?: { at: string; id: string };
+  dir?: 'older' | 'newer';
   actorId?: string;
+  /** Email người thực hiện CHỨA chuỗi này (không phân biệt hoa thường). */
+  actorEmail?: string;
+  /** Tiền tố hành động (`project.` khớp cả nhóm; tên đầy đủ khớp đúng nó). */
   action?: string;
+  /** Nhãn đối tượng (email / slug) CHỨA chuỗi này. */
+  target?: string;
+  /** Bỏ các dòng `project.view` (lượt vào project) khỏi kết quả. */
+  hideViews?: boolean;
+  from?: Date;
+  to?: Date;
   targetProjectId?: string;
   targetUserId?: string;
 }
@@ -73,14 +84,24 @@ export class AdminAuditRepository {
     return { id: row.id.toString() };
   }
 
-  /** Keyset `(at DESC, id DESC)` — trả tối đa `limit + 1` dòng (dòng thừa = còn trang sau). */
+  /** Keyset `(at, id)` — trả tối đa `limit + 1` dòng theo hướng `dir` (dòng thừa = còn trang). */
   async page(f: AdminAuditFilter): Promise<AdminAuditRow[]> {
     const conds: Prisma.Sql[] = [];
     if (f.actorId) conds.push(Prisma.sql`AND l.actor_id = ${f.actorId}::uuid`);
-    if (f.action) conds.push(Prisma.sql`AND l.action = ${f.action}`);
+    if (f.actorEmail) conds.push(Prisma.sql`AND u.email ILIKE ${'%' + escapeLike(f.actorEmail) + '%'}`);
+    if (f.action) conds.push(Prisma.sql`AND l.action LIKE ${escapeLike(f.action) + '%'}`);
+    if (f.target) conds.push(Prisma.sql`AND l.target_label ILIKE ${'%' + escapeLike(f.target) + '%'}`);
+    if (f.hideViews) conds.push(Prisma.sql`AND l.action <> 'project.view'`);
+    if (f.from) conds.push(Prisma.sql`AND l.at >= ${f.from.toISOString()}::timestamptz`);
+    if (f.to) conds.push(Prisma.sql`AND l.at <= ${f.to.toISOString()}::timestamptz`);
     if (f.targetProjectId) conds.push(Prisma.sql`AND l.target_project_id = ${f.targetProjectId}::uuid`);
     if (f.targetUserId) conds.push(Prisma.sql`AND l.target_user_id = ${f.targetUserId}::uuid`);
-    if (f.cursor) conds.push(Prisma.sql`AND (l.at, l.id) < (${f.cursor.at}::timestamp AT TIME ZONE 'UTC', ${f.cursor.id}::bigint)`);
+    const newer = f.dir === 'newer';
+    if (f.cursor) {
+      const cmp = newer ? Prisma.sql`>` : Prisma.sql`<`;
+      conds.push(Prisma.sql`AND (l.at, l.id) ${cmp} (${f.cursor.at}::timestamp AT TIME ZONE 'UTC', ${f.cursor.id}::bigint)`);
+    }
+    const order = newer ? Prisma.sql`l.at ASC, l.id ASC` : Prisma.sql`l.at DESC, l.id DESC`;
     const rows = await this.db.$queryRaw<(Omit<AdminAuditRow, 'id'> & { id: bigint })[]>(Prisma.sql`
       SELECT l.id, l.at, l.actor_id AS "actorId", u.email AS "actorEmail", l.action, l.target_kind AS "targetKind",
              l.target_user_id AS "targetUserId", l.target_project_id AS "targetProjectId", l.target_label AS "targetLabel",
@@ -89,7 +110,7 @@ export class AdminAuditRepository {
       FROM hub.admin_audit_log l
       LEFT JOIN hub.users u ON u.id = l.actor_id
       WHERE true ${conds.length ? Prisma.join(conds, ' ') : Prisma.empty}
-      ORDER BY l.at DESC, l.id DESC
+      ORDER BY ${order}
       LIMIT ${f.limit + 1}`);
     return rows.map((r) => ({ ...r, id: r.id.toString() }));
   }

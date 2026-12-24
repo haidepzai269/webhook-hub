@@ -18,6 +18,22 @@ describe('grep gác cổng §7.3', () => {
     expect(r[0].violations.map((v) => v.file + ':' + v.line)).toEqual(['tools/hub-sim/src/sign.ts:1', 'tools/hub-sim/src/sign.ts:2']);
   });
 
+  it('[AD:S2-11] gate khu admin: escape hatch, chữ "operator", màu cứng, HTML sống, Redis → đỏ; tên biến/token thì xanh', () => {
+    const f = files({
+      'apps/hub-api/src/modules/api/x.ts': 'await p.admin' + 'AccountsAcrossTenants();\nawait p.projectStatsAcrossTenants();',
+      'apps/hub-api/src/modules/admin/y.ts': 'await p.admin' + 'AccountsAcrossTenants();\nimport { RedisService } from "../redis";',
+      'apps/web/src/components/hub-admin/a.tsx': 'const x = useIsOperator();\n<p>Operator only</p>\n<p className="bg-white" />\n<p className="bg-background text-muted-foreground" />\n<p style={{ color: "#fff" }} />',
+      'apps/web/src/app/(admin)/(hub-admin)/admin/b.tsx': '<div dangerously' + 'SetInnerHTML={x} />',
+      'apps/web/src/components/admin/console.tsx': '<p className="bg-white">operator</p>',
+    });
+    const at = (id: string) => runGates([byId(id)], f.list, f.read)[0].violations.map((v) => `${v.file.split('/').pop()}:${v.line}`);
+    expect(at('admin-cross-tenant')).toEqual(['x.ts:1']);
+    expect(at('hubadmin-no-operator-word')).toEqual(['a.tsx:2']);
+    expect(at('hubadmin-no-literal-color')).toEqual(['a.tsx:3', 'a.tsx:5']);
+    expect(at('no-dangerous-html')).toEqual(['b.tsx:1']);
+    expect(at('no-redis-in-admin')).toEqual(['y.ts:2']);
+  });
+
   it('BB-1: orderCode trong apps/hub-worker → đỏ; ngoại lệ có lý do (PayOS adapter) thì không', () => {
     const f = files({
       'apps/hub-worker/src/x.ts': 'const ' + 'orderCode = 1;',
