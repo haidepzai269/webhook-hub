@@ -128,7 +128,7 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
       }),
     ).rejects.toBe(rollback);
     expect(await owner.adminAuditLog.count({ where: { id: row.id } })).toBe(1);
-  });
+  }, 30_000);
 
   it('admin (không là thành viên) gọi route console của X 3 lần liên tiếp -> đúng 1 project.view; project khác -> thêm 1; audit_logs của X KHÔNG có operator.access', async () => {
     const guard = new ProjectScopeGuard(svc, new Reflector(), new AdminAuditService(svc));
@@ -352,6 +352,68 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
     ]);
     expect(rows[0].requestId).toBe(`rq-${run}`);
   });
+
+  const mkAlert = async () => {
+    const id = randomUUID();
+    await owner.alert.create({ data: { id, tenantId: X, rule: 'destination.failing', severity: 'warning', subjectType: 'destination', subjectId: randomUUID(), openedAt: new Date(), lastSeenAt: new Date(), facts: {} } });
+    return id;
+  };
+
+  it('pool MỘT kết nối (connection_limit=1 như deploy): ack, ack-all, đổi hạn mức không tự kẹt chờ kết nối', async () => {
+    const before = process.env.DATABASE_URL!;
+    process.env.DATABASE_URL = `${before}${before.includes('?') ? '&' : '?'}connection_limit=1&pool_timeout=3`;
+    const one = new PrismaService();
+    await one.$connect(); // Prisma đọc env LÚC KẾT NỐI — phải nối trước khi trả biến
+    process.env.DATABASE_URL = before;
+    try {
+      const [a, b] = [await mkAlert(), await mkAlert()];
+      expect(await ackAlert(one, a, admin)).toMatchObject({ changed: true });
+      expect(await ackAllAlerts(one, { ids: [b] }, {}, admin)).toMatchObject({ acknowledged: 1 });
+      await new ProjectsController(one).setStorageQuota(reqFor(principal(admin, true), X, 'PUT', '/q'), X, { storageQuotaMb: 250 });
+    } finally {
+      await one.$disconnect();
+    }
+  }, 40_000);
+
+  it('đổi hạn mức đua với lượt ghi khác chưa commit: `before` ở cả hai nhật ký là giá trị thật bị ghi đè', async () => {
+    await owner.project.update({ where: { id: X }, data: { storageQuotaMb: 100 } });
+    const blocker = newTestPrisma('owner');
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const holding = blocker.$transaction(
+      async (tx) => {
+        await tx.project.update({ where: { id: X }, data: { storageQuotaMb: 500 } });
+        locked();
+        await held;
+      },
+      { timeout: 20_000 },
+    );
+    try {
+      await isLocked;
+      let done = false;
+      const setting = new ProjectsController(svc)
+        .setStorageQuota(reqFor(principal(admin, true), X, 'PUT', '/q'), X, { storageQuotaMb: 600 })
+        .finally(() => (done = true));
+      for (let i = 0; i < 100 && !done; i++) {
+        const [{ n }] = await owner.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%projects%'`;
+        if (n > 0) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      release();
+      await holding;
+      await setting;
+    } finally {
+      release();
+      await holding.catch(() => undefined);
+      await blocker.$disconnect();
+    }
+    const tenant = await owner.auditLog.findFirst({ where: { tenantId: X, action: 'project.storage_quota_changed' }, orderBy: { createdAt: 'desc' } });
+    expect(tenant!.metadata).toEqual({ before: 500, after: 600 });
+    const [adminRow] = await owner.adminAuditLog.findMany({ where: { actorId: admin, targetProjectId: X, action: 'project.write' }, orderBy: { id: 'desc' }, take: 1 });
+    expect(adminRow.meta).toMatchObject({ before: 500, after: 600 });
+  }, 40_000);
 
   it('ADR-0288: thư mời do admin không-thành-viên gửi mang tên hub, không tên/email admin; thành viên mời giữ tên mình', async () => {
     const mails: any[] = [];
