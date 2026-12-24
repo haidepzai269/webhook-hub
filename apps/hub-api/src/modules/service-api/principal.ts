@@ -24,6 +24,8 @@ export interface UserPrincipal {
   emailVerified: boolean;
   tenantId?: string;
   scopes?: string[];
+  /** Admin S1: đặt bởi `ProjectScopeGuard` khi admin vào project mình KHÔNG là thành viên -> audit tenant ghi `actor='hub'`. */
+  viaOperator?: boolean;
 }
 
 export type Principal = KeyPrincipal | UserPrincipal;

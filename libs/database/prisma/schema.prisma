@@ -228,6 +228,7 @@ model User {
   sessions        AuthSession[]
   alertPreference AlertPreference?
   alertEmails     AlertEmail[]
+  adminAudit      AdminAuditLog[]
 
   @@map("users")
   @@schema("hub")
@@ -292,6 +293,30 @@ model EmailToken {
 }
 
 /// Sự kiện cấp user, không thuộc project nào (SPEC-auth §6.2). Không bao giờ chứa mật khẩu/token.
+/// Admin console S1 (ADR-0277/0280): nhật ký admin APPEND-ONLY, KHÔNG tenant_id/RLS (cố ý). Chỉ qua AdminAuditRepository
+/// (`prisma.adminAudit()`); trigger + REVOKE chặn UPDATE/DELETE/TRUNCATE. `target_project_id` không FK (project có thể bị xoá).
+model AdminAuditLog {
+  id              BigInt   @id @default(autoincrement())
+  at              DateTime @default(now()) @db.Timestamptz(6)
+  actorId         String   @map("actor_id") @db.Uuid
+  action          String   @db.VarChar(48)
+  targetKind      String   @map("target_kind") @db.VarChar(16)
+  targetUserId    String?  @map("target_user_id") @db.Uuid
+  targetProjectId String?  @map("target_project_id") @db.Uuid
+  targetLabel     String   @map("target_label") @db.VarChar(255)
+  reason          String?
+  meta            Json     @default("{}")
+  requestId       String?  @map("request_id") @db.VarChar(128)
+  ip              String?  @db.VarChar(45)
+
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([at(sort: Desc), id(sort: Desc)])
+  @@index([actorId, at(sort: Desc)])
+  @@map("admin_audit_log")
+  @@schema("hub")
+}
+
 model AuthAudit {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String?  @map("user_id") @db.Uuid

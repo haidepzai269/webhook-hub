@@ -12,13 +12,15 @@ import { MembersController } from '../src/modules/console/members.controller';
 /** SPEC-auth §2.2, §5.6, §6.1 (AU3): role = bó scope; mọi route /api/v1/* khai scope; thứ tự 401 → 404 → 403. */
 const P = '391110c1-3a81-480a-93ab-e11de0be107a';
 function makeGuard(role: 'owner' | 'developer' | 'viewer' | null, projectExists = true) {
-  const audits: any[] = [];
+  const audits: any[] = []; // audit_logs CỦA TENANT — admin S1: guard KHÔNG bao giờ ghi vào đây nữa
+  const adminAudits: any[] = []; // hub.admin_audit_log
   const prisma: any = {
-    findProjectById: async (id: string) => (projectExists && id === P ? { id } : null),
+    findProjectById: async (id: string) => (projectExists && id === P ? { id, slug: 'cafe' } : null),
     identity: () => ({ findMembershipRole: async () => role, listMemberships: async () => [] }),
     forTenant: (tenantId: string) => ({ createAuditLog: async (a: any) => void audits.push({ tenantId, ...a }) }),
+    adminAudit: () => ({ insert: async (a: any) => void adminAudits.push(a) }),
   };
-  return { guard: new ProjectScopeGuard(prisma, new Reflector()), audits };
+  return { guard: new ProjectScopeGuard(prisma, new Reflector()), audits, adminAudits };
 }
 const user = (over: Record<string, unknown> = {}) => ({ kind: 'user', id: 'u1', sessionId: 's', email: 'a@b.vn', name: 'A', isOperator: false, emailVerified: true, ...over });
 function ctx(handlerScope: string | undefined, req: any) {
@@ -77,15 +79,22 @@ describe('ProjectScopeGuard — membership + scope', () => {
     expect(req.tenantId).toBe(P);
   });
 
-  it('[AU:UA21] operator vào project KHÔNG là thành viên → được (scope owner) và ghi audit_logs operator.access của project đó; thành viên thật thì không ghi', async () => {
-    const { guard, audits } = makeGuard(null);
+  it('[AU:UA21] admin vào project KHÔNG là thành viên → được (scope owner), KHÔNG ghi audit_logs của tenant, CÓ ghi project.view ở admin_audit_log; thành viên thật thì không ghi', async () => {
+    const { guard, audits, adminAudits } = makeGuard(null);
     const req: any = { method: 'GET', path: '/api/v1/events', query: { projectId: P }, params: {}, principal: user({ isOperator: true }) };
     expect((await run(guard.canActivate(ctx('manage:project', req)))).status).toBe(200);
     expect(req.principal.scopes).toEqual(ROLE_SCOPES.owner);
-    expect(audits).toEqual([expect.objectContaining({ tenantId: P, action: 'operator.access', actor: 'u1', entityType: 'project', entityId: P })]);
+    expect(req.principal.viaOperator).toBe(true);
+    expect(audits).toEqual([]); // owner không bao giờ thấy admin đã vào (ADR-0277)
+    expect(adminAudits).toEqual([
+      expect.objectContaining({ actorId: 'u1', action: 'project.view', targetKind: 'project', targetProjectId: P, targetLabel: 'cafe', meta: { path: '/api/v1/events' } }),
+    ]);
     const member = makeGuard('viewer');
-    await member.guard.canActivate(ctx('read:project', { query: { projectId: P }, params: {}, principal: user({ isOperator: true }) }));
+    const mreq: any = { query: { projectId: P }, params: {}, principal: user({ isOperator: true }) };
+    await member.guard.canActivate(ctx('read:project', mreq));
     expect(member.audits).toEqual([]);
+    expect(member.adminAudits).toEqual([]);
+    expect(mreq.principal.viaOperator).toBe(false);
   });
 });
 

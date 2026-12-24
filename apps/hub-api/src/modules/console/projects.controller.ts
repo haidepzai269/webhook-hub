@@ -22,6 +22,7 @@ import {
   API_SCOPES,
   OWNER_GRANTED_API_SCOPES,
   parseStorageLevel,
+  logger,
   quotaBytesFor,
   PROJECT_SLUG_RE,
   apiKeyPrefix,
@@ -33,10 +34,12 @@ import {
   isValidEventPattern,
 } from '@hub/common';
 import { SessionGuard } from '../auth/session.guard';
-import { CurrentUser } from '../auth/current-user.decorator';
+import { AuditActor, HUB_ACTOR } from '../auth/audit-actor';
 import { createApiKeyWithSource } from './api-key-create';
 import { ProjectScopeGuard } from './project-scope.guard';
 import { OperatorGuard } from './operator.guard';
+import { AdminAuditService } from '../admin/admin-audit.service';
+import { adminRequestContext } from '../admin/admin-request-context';
 import { NoProjectScope, RequireScope } from '../service-api/require-scope.decorator';
 import { RequestWithPrincipal, UserPrincipal } from '../service-api/principal';
 
@@ -182,24 +185,35 @@ export class ProjectsController {
   @Put(':projectId/storage-quota')
   @UseGuards(OperatorGuard)
   @NoProjectScope('ghi đè hạn mức — CHỈ operator (OperatorGuard), project bất kỳ')
-  async setStorageQuota(@CurrentUser() actor: string, @Param('projectId') projectId: string, @Body() body: any) {
+  async setStorageQuota(@Req() req: RequestWithPrincipal, @Param('projectId') projectId: string, @Body() body: any) {
     const project = await this.requireProject(projectId);
     const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : null;
     const v = body?.storageQuotaMb;
     if (!keys || keys.length !== 1 || keys[0] !== 'storageQuotaMb' || !(v === null || (Number.isInteger(v) && v >= 1 && v <= 102_400))) {
       invalid('storageQuotaMb', 'Body là {"storageQuotaMb": số nguyên 1–102400 | null (về mặc định)}');
     }
-    const before = (project as { storageQuotaMb?: number | null }).storageQuotaMb ?? null;
     await this.prisma.tenantTx(projectId, async (tx) => {
+      const repo = this.prisma.forTenant(projectId, tx);
+      const before = await repo.lockProjectStorageQuota(); // đọc DƯỚI khoá, không lấy bản đọc trước transaction
       await this.prisma.setProjectStorageQuota(projectId, v, tx);
-      await this.prisma.forTenant(projectId, tx).createAuditLog({
+      await repo.createAuditLog({
         action: 'project.storage_quota_changed',
         entityType: 'project',
         entityId: projectId,
-        actor,
+        actor: HUB_ACTOR, // ADR-0277: route chỉ admin gọi, đổi hạn mức là hành động của hub — không lộ id admin cho owner
         metadata: { before, after: v },
       });
+      // ADR-0287: danh tính admin chỉ ở nhật ký admin + log server, không ở audit tenant.
+      await new AdminAuditService(this.prisma).recordProjectWrite(
+        me(req).id,
+        projectId,
+        (project as { slug?: string }).slug ?? projectId,
+        { ...adminRequestContext(req), meta: { before, after: v } },
+        tx,
+      );
     });
+    const { path: route, requestId } = adminRequestContext(req);
+    logger.info({ operator: me(req).id, projectId, method: 'PUT', route, requestId }, 'operator.write');
     return { id: projectId, storageQuotaMb: v, quotaBytes: quotaBytesFor(v) };
   }
 
@@ -220,7 +234,7 @@ export class ProjectsController {
   @Put(':projectId/unverified-sources')
   @UseGuards(ProjectScopeGuard)
   @RequireScope('manage:project')
-  async setUnverifiedSources(@CurrentUser() actor: string, @Param('projectId') projectId: string, @Body() body: any) {
+  async setUnverifiedSources(@AuditActor() actor: string, @Param('projectId') projectId: string, @Body() body: any) {
     const project = await this.requireProject(projectId);
     const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : null;
     if (!keys || keys.length !== 1 || keys[0] !== 'allowUnverifiedSources' || typeof body.allowUnverifiedSources !== 'boolean') {
@@ -244,7 +258,7 @@ export class ProjectsController {
   /** Người tạo thành owner (membership) trong CÙNG transaction. `live` cần email đã xác minh (§5.6). */
   @Post()
   @NoProjectScope('tạo project MỚI — người tạo thành owner; chưa thuộc project nào để kiểm scope')
-  async create(@Req() req: RequestWithPrincipal, @CurrentUser() actor: string, @Body() body: any) {
+  async create(@Req() req: RequestWithPrincipal, @AuditActor() actor: string, @Body() body: any) {
     const slug = typeof body?.slug === 'string' ? body.slug.trim() : '';
     if (!PROJECT_SLUG_RE.test(slug)) invalid('slug', 'slug khớp ^[a-z0-9][a-z0-9-]{2,62}$ (vd "cafe")');
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -297,7 +311,7 @@ export class ProjectsController {
   @Post(':projectId/keys')
   @UseGuards(ProjectScopeGuard)
   @RequireScope('manage:keys')
-  async createKey(@Req() req: RequestWithPrincipal, @CurrentUser() actor: string, @Param('projectId') projectId: string, @Body() body: any) {
+  async createKey(@Req() req: RequestWithPrincipal, @AuditActor() actor: string, @Param('projectId') projectId: string, @Body() body: any) {
     const project = await this.requireProject(projectId);
     const input = parseCreateKey(body);
     // PK5 (E4, ADR-206): `read:unverified` (polling trả event chưa xác thực) chỉ người có scope đó (owner / người vận hành) cấp.
@@ -331,7 +345,7 @@ export class ProjectsController {
   @HttpCode(204)
   @UseGuards(ProjectScopeGuard)
   @RequireScope('manage:keys')
-  async revokeKey(@CurrentUser() actor: string, @Param('projectId') projectId: string, @Param('keyId') keyId: string) {
+  async revokeKey(@AuditActor() actor: string, @Param('projectId') projectId: string, @Param('keyId') keyId: string) {
     await this.requireProject(projectId);
     if (!UUID_RE.test(keyId)) throw new NotFoundException({ error: 'not_found', message: 'API key không tồn tại' });
     await this.prisma.$transaction(async (tx) => {

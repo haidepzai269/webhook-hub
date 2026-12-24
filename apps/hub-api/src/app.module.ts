@@ -18,6 +18,8 @@ import { ServiceResourcesController } from './modules/service-api/service-resour
 import { ApiKeyGuard } from './modules/service-api/api-key.guard';
 import { EndpointVerifier } from './modules/service-api/endpoint-verifier';
 import { FlowModule } from './modules/flow/flow.module';
+import { AdminModule } from './modules/admin/admin.module';
+import { AdminAuditModule } from './modules/admin/admin-audit.module';
 import { ConsoleEndpointsController } from './modules/console/endpoints.controller';
 import { SourceConnectionsController } from './modules/console/source-connections.controller';
 import { CatalogController } from './modules/console/catalog.controller';
@@ -55,6 +57,8 @@ export function hubApiControllers(nodeEnv: string | undefined = process.env.NODE
     // provider webhook thật và health-check phải public. `/v1/p/*` dùng ApiKeyGuard (Bearer hk_).
     AuthModule,
     FlowModule, // SPEC-event-flow-ui: /api/v1/flow/* chỉ đọc (module riêng, không sửa ApiController)
+    AdminAuditModule, // Admin S1 (ADR-0277): AdminAuditService cho ProjectScopeGuard (MỘT instance chung với SocketTicketService)
+    AdminModule, // Admin S1: GET /api/v1/admin/audit — OperatorGuard
   ],
   controllers: hubApiControllers(),
   providers: [

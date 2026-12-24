@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { PrismaService } from '@hub/database';
-import { describeDb, newTestPrisma } from '../../../libs/database/test/support/test-db';
+import { describeDb, newTestPrisma, purgeAdminAuditForTestUsers } from '../../../libs/database/test/support/test-db';
 import { ProjectScopeGuard } from '../src/modules/console/project-scope.guard';
 import { TrafficController } from '../src/modules/traffic/traffic.controller';
 import { getSourceTraffic } from '../src/modules/traffic/traffic-api';
@@ -40,6 +40,7 @@ describeDb('EG5 API lưu lượng (Postgres, hub_app)', () => {
     await owner.source.deleteMany({ where: { tenantId: { in: [A, B] } } });
     await owner.projectMember.deleteMany({ where: { tenantId: { in: [A, B] } } });
     await owner.project.deleteMany({ where: { id: { in: [A, B] } } });
+    await purgeAdminAuditForTestUsers(owner, Object.values(users) as string[]); // S1: project.view của operator fixture (FK actor_id)
     await owner.user.deleteMany({ where: { id: { in: Object.values(users) } } });
     await Promise.all([owner.$disconnect(), svc.$disconnect()]);
   });

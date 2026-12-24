@@ -6,7 +6,7 @@ import { ProjectScopeGuard } from '../src/modules/console/project-scope.guard';
 import { Reflector } from '@nestjs/core';
 import { parseConnectionString } from '@hub/sdk';
 import { ApiKeyGuard } from '../src/modules/service-api/api-key.guard';
-import { describeDb, newTestPrisma } from '../../../libs/database/test/support/test-db';
+import { describeDb, newTestPrisma, purgeAdminAuditForTestUsers } from '../../../libs/database/test/support/test-db';
 import { NO_PROJECT_SCOPE_KEY, REQUIRE_SCOPE_KEY } from '../src/modules/service-api/require-scope.decorator';
 /** R-8: guard đóng mặc định — handler giả phải khai scope như route thật. */
 const readProjectHandler = () => undefined;
@@ -40,6 +40,7 @@ describeDb('console: project + API key theo membership (Postgres, S2 + AU1)', ()
   afterAll(async () => {
     await raw.auditLog.deleteMany({ where: { tenantId: { in: created } } });
     await raw.project.deleteMany({ where: { id: { in: created } } });
+    await purgeAdminAuditForTestUsers(raw, users); // S1: project.view của operator fixture (FK actor_id)
     await raw.user.deleteMany({ where: { id: { in: users } } });
     await raw.$disconnect();
     await svc.$disconnect();
