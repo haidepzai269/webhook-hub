@@ -155,13 +155,21 @@ export class IdentityRepository {
   /**
    * Admin S2 (ADR-0276): thăng cấp MỘT user có sẵn lên admin theo `OPERATOR_EMAILS`. Điều kiện nằm trong WHERE của
    * chính câu UPDATE (không đọc-rồi-ghi): email đã xác minh VÀ đã có `passwordHash`. Không tạo user, không giáng cấp.
+   * ADR-289: CÙNG câu lệnh đó thu hồi mọi phiên còn sống của user vừa được thăng cấp — phiên Google/GitHub mở trước không
+   * được thành phiên admin. Chỉ khi thật sự thăng cấp (CTE rỗng thì không thu hồi gì), nên khởi động lại là vô hại.
    */
   async promoteOperator(email: string): Promise<PromoteOperatorResult> {
-    const { count } = await this.db.user.updateMany({
-      where: { email, isOperator: false, emailVerifiedAt: { not: null }, passwordHash: { not: null } },
-      data: { isOperator: true },
-    });
-    if (count > 0) return 'promoted';
+    const [{ n }] = await this.db.$queryRaw<{ n: number }[]>`
+      WITH promoted AS (
+        UPDATE hub.users SET is_operator = true
+        WHERE email = ${email} AND is_operator = false AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL
+        RETURNING id
+      ), revoked AS (
+        UPDATE hub.auth_sessions SET revoked_at = now(), revoke_reason = 'operator_promoted'
+        WHERE user_id IN (SELECT id FROM promoted) AND revoked_at IS NULL
+      )
+      SELECT count(*)::int AS n FROM promoted`;
+    if (n > 0) return 'promoted';
     const user = await this.db.user.findUnique({ where: { email }, select: { isOperator: true, emailVerifiedAt: true } });
     if (!user) return 'not_found';
     if (user.isOperator) return 'already';

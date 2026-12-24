@@ -40,6 +40,35 @@ describeDb('[AD:S2-5] OPERATOR_EMAILS (Postgres)', () => {
     expect(logs.join('\n')).not.toContain(mail('oauth'));
   });
 
+  it('ADR-289: thăng cấp THẬT thu hồi mọi phiên còn sống; lần khởi động sau (đã là admin) và user không đủ điều kiện thì không', async () => {
+    const make = async (k: string, over: Record<string, unknown> = {}) => {
+      const id = (await owner.user.create({ data: { email: mail(k), name: k, passwordHash: 'x', emailVerifiedAt: new Date(), ...over } })).id;
+      ids.push(id);
+      return id;
+    };
+    const session = async (userId: string, over: Record<string, unknown> = {}) =>
+      (await owner.authSession.create({ data: { userId, familyId: randomUUID(), tokenHash: randomUUID().replace(/-/g, '').padEnd(64, '0'), idleExpiresAt: new Date(Date.now() + 3_600_000), absoluteExpiresAt: new Date(Date.now() + 7_200_000), ...over } })).id;
+    const get = (id: string) => owner.authSession.findUniqueOrThrow({ where: { id }, select: { revokedAt: true, revokeReason: true } });
+
+    const fresh = await make('fresh');
+    const old = await make('already', { isOperator: true });
+    const oauthOnly = await make('oauth2', { passwordHash: null });
+    const [s1, s2, sOld, sOauth] = [await session(fresh), await session(fresh), await session(old), await session(oauthOnly)];
+    const gone = new Date('2020-01-01T00:00:00Z');
+    const sOut = await session(fresh, { revokedAt: gone, revokeReason: 'logout' });
+    const env = { OPERATOR_EMAILS: `${mail('fresh')},${mail('already')},${mail('oauth2')}` };
+
+    expect(await promoteOperatorsFromEnv(new IdentityRepository(app), env, log)).toMatchObject({ promoted: 1, already: 1, no_password: 1 });
+    for (const s of [s1, s2]) expect(await get(s)).toEqual({ revokedAt: expect.any(Date), revokeReason: 'operator_promoted' });
+    expect(await get(sOut)).toEqual({ revokedAt: gone, revokeReason: 'logout' });
+    for (const s of [sOld, sOauth]) expect((await get(s)).revokedAt).toBeNull();
+
+    // đăng nhập lại sau khi đã là admin rồi khởi động lại: phiên mới KHÔNG bị thu hồi
+    const after = await session(fresh);
+    expect(await promoteOperatorsFromEnv(new IdentityRepository(app), env, log)).toMatchObject({ promoted: 0, already: 2 });
+    expect((await get(after)).revokedAt).toBeNull();
+  });
+
   it('bỏ email khỏi danh sách (hoặc xoá biến) KHÔNG giáng cấp; chạy lại vô hại', async () => {
     await promoteOperatorsFromEnv(new IdentityRepository(app), { OPERATOR_EMAILS: mail('a') }, log);
     await promoteOperatorsFromEnv(new IdentityRepository(app), {}, log);

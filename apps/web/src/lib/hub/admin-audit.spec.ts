@@ -22,6 +22,7 @@ describe("[AD:S2-9] trang Nhật ký admin (phần thuần)", () => {
       for (const locale of LOCALES) expect(DICTIONARIES[locale][key]).toBeTruthy();
       expect(createT("vi")(key)).not.toBe(a);
     }
+    expect(adminActionKey("project.write")).toBe("hubadmin.audit.action.project.write");
     expect(adminActionKey("account.delete")).toBeNull();
     expect(adminActionTone("account.lock")).toBe("bad");
     expect(adminActionTone("account.unlock")).toBe("ok");

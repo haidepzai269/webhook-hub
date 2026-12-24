@@ -12,6 +12,7 @@ export const ADMIN_ACTIONS = [
   "project.unlock",
   "project.quota",
   "project.view",
+  "project.write",
   "notice.send",
   "notice.revoke",
   "feedback.reply",
