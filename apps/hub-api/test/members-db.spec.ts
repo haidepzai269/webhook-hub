@@ -138,6 +138,36 @@ describeDb('Thành viên + lời mời (Postgres, AU4)', () => {
     await settle();
     expect(await status(members.acceptInvitation(principal(users.other), { token: lastToken(users.other.email) }, ctx))).toBe('ok');
   });
+
+  describe('pool MỘT kết nối (connection_limit=1 như deploy): kiểm owner trong tx không xin kết nối thứ hai', () => {
+    let one: PrismaService;
+    let service: MembersService;
+    let admin: any;
+
+    beforeAll(async () => {
+      const before = process.env.DATABASE_URL!;
+      process.env.DATABASE_URL = `${before}${before.includes('?') ? '&' : '?'}connection_limit=1&pool_timeout=3`;
+      one = new PrismaService(); // tạo SAU khi đặt env: URL được đọc lúc dựng client
+      await one.$connect();
+      service = new MembersService(one, mail, { webPublicUrl: 'http://web.test' } as any);
+      process.env.DATABASE_URL = before;
+      users.admin = await raw.user.create({ data: { email: `admin-${run}@mem.test`, name: 'admin', emailVerifiedAt: new Date() } });
+      users.second = await raw.user.create({ data: { email: `second-${run}@mem.test`, name: 'second', emailVerifiedAt: new Date() } });
+      await raw.projectMember.create({ data: { tenantId: projectId, userId: users.second.id, role: 'owner' } });
+      // admin KHÔNG là thành viên: không nằm trong danh sách owner -> isOwner phải tra membership trong tx
+      admin = principal(users.admin, { isOperator: true, scopes: ['manage:members'] });
+    });
+    afterAll(() => one.$disconnect());
+
+    it('changeRole: admin không-thành-viên đụng role owner', async () => {
+      expect(await status(service.changeRole(admin, projectId, users.second.id, { role: 'developer' }, ctx))).toBe('ok');
+      expect(await status(service.changeRole(admin, projectId, users.second.id, { role: 'owner' }, ctx))).toBe('ok');
+    }, 40_000);
+
+    it('removeMember: admin không-thành-viên xoá một owner', async () => {
+      expect(await status(service.removeMember(admin, projectId, users.second.id, ctx))).toBe('ok');
+    }, 40_000);
+  });
 });
 
 describe('[AU:UA19] tạo API key xin scope không được cấp cho máy -> 422 scope_not_grantable', () => {

@@ -155,7 +155,7 @@ export class MembersService {
       const owners = await t.lockOwners(projectId);
       const current = await t.findMembershipRole(userId, projectId);
       if (!current) throw http(HttpStatus.NOT_FOUND, 'not_found', 'Thành viên không tồn tại');
-      if ((role === 'owner' || current === 'owner') && !(await this.isOwner(p, projectId, owners))) {
+      if ((role === 'owner' || current === 'owner') && !(await this.isOwner(p, projectId, owners, t))) {
         throw http(HttpStatus.FORBIDDEN, 'owner_required', 'Chỉ owner gán hoặc thu role owner');
       }
       if (current === 'owner' && role !== 'owner' && owners.length <= 1) {
@@ -187,7 +187,7 @@ export class MembersService {
       const owners = await t.lockOwners(projectId);
       const current = await t.findMembershipRole(userId, projectId);
       if (!current) throw http(HttpStatus.NOT_FOUND, 'not_found', 'Thành viên không tồn tại');
-      if (current === 'owner' && !self && !(await this.isOwner(p, projectId, owners))) {
+      if (current === 'owner' && !self && !(await this.isOwner(p, projectId, owners, t))) {
         throw http(HttpStatus.FORBIDDEN, 'owner_required', 'Chỉ owner xoá được owner khác');
       }
       if (current === 'owner' && owners.length <= 1) throw http(HttpStatus.CONFLICT, 'last_owner', 'Project phải còn ít nhất một owner');
@@ -203,10 +203,11 @@ export class MembersService {
     notifyAccessRevoked(userId); // R-3: socket đang mở của người bị xoá vào project này bị ngắt (sau commit)
   }
 
-  private async isOwner(p: UserPrincipal, projectId: string, owners?: string[]): Promise<boolean> {
-    if (owners ? owners.includes(p.id) : (await this.prisma.identity().findMembershipRole(p.id, projectId)) === 'owner') return true;
+  /** Trong `$transaction` phải truyền `idn` của tx: client gốc xin kết nối THỨ HAI, pool 1 kết nối (deploy) tự kẹt. */
+  private async isOwner(p: UserPrincipal, projectId: string, owners?: string[], idn = this.prisma.identity()): Promise<boolean> {
+    if (owners ? owners.includes(p.id) : (await idn.findMembershipRole(p.id, projectId)) === 'owner') return true;
     // Operator không là thành viên = owner (ADR-056); operator là thành viên thì theo role thật.
-    return p.isOperator && !(await this.prisma.identity().findMembershipRole(p.id, projectId));
+    return p.isOperator && !(await idn.findMembershipRole(p.id, projectId));
   }
 
   private async assertOwner(p: UserPrincipal, projectId: string): Promise<void> {
