@@ -192,10 +192,11 @@ export class ProjectsController {
     if (!keys || keys.length !== 1 || keys[0] !== 'storageQuotaMb' || !(v === null || (Number.isInteger(v) && v >= 1 && v <= 102_400))) {
       invalid('storageQuotaMb', 'Body là {"storageQuotaMb": số nguyên 1–102400 | null (về mặc định)}');
     }
-    const before = (project as { storageQuotaMb?: number | null }).storageQuotaMb ?? null;
     await this.prisma.tenantTx(projectId, async (tx) => {
+      const repo = this.prisma.forTenant(projectId, tx);
+      const before = await repo.lockProjectStorageQuota(); // đọc DƯỚI khoá, không lấy bản đọc trước transaction
       await this.prisma.setProjectStorageQuota(projectId, v, tx);
-      await this.prisma.forTenant(projectId, tx).createAuditLog({
+      await repo.createAuditLog({
         action: 'project.storage_quota_changed',
         entityType: 'project',
         entityId: projectId,

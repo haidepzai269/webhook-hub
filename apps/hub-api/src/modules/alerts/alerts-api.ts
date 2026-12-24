@@ -37,10 +37,14 @@ export type AlertStore = Pick<
 export type AdminWriteContext = { method: string; path?: string; requestId?: string | null; ip?: string | null };
 const NO_CTX: AdminWriteContext = { method: 'POST' };
 
+/** Nhãn dòng nhật ký. Đọc TRƯỚC `tenantTx`: đọc bằng client gốc trong lúc tx giữ kết nối là kẹt với `connection_limit=1`. */
+async function projectLabel(store: AlertStore, tenantId: string): Promise<string> {
+  return (await store.findProjectById(tenantId))?.slug ?? tenantId;
+}
+
 /** Dòng `project.write` CÙNG transaction với ack; id admin chỉ nằm ở bảng admin đọc, audit tenant vẫn là 'hub'. */
-async function recordAckWrite(store: AlertStore, adminId: string, tenantId: string, ctx: AdminWriteContext, meta: Record<string, unknown>, tx: Prisma.TransactionClient) {
-  const project = await store.findProjectById(tenantId);
-  await new AdminAuditService(store as unknown as PrismaService).recordProjectWrite(adminId, tenantId, project?.slug ?? tenantId, { ...ctx, meta }, tx);
+async function recordAckWrite(store: AlertStore, adminId: string, tenantId: string, label: string, ctx: AdminWriteContext, meta: Record<string, unknown>, tx: Prisma.TransactionClient) {
+  await new AdminAuditService(store as unknown as PrismaService).recordProjectWrite(adminId, tenantId, label, { ...ctx, meta }, tx);
 }
 
 export const ALERT_STATES = ['OPEN', 'RESOLVED'] as const;
@@ -186,6 +190,7 @@ export async function ackAlert(store: AlertStore, rawId: string, actor: string, 
   const id = rawId.toLowerCase();
   const tenantId = await store.operatorFindAlertTenant(id);
   if (!tenantId) throw hubError('not_found');
+  const label = await projectLabel(store, tenantId);
   return store.tenantTx(tenantId, async (tx) => {
     const repo = store.forTenant(tenantId, tx);
     const r = await repo.ackAlert(id, actor, now);
@@ -193,7 +198,7 @@ export async function ackAlert(store: AlertStore, rawId: string, actor: string, 
     if (r.changed) {
       // ADR-0277: audit CỦA TENANT không mang id admin (owner đọc được) — luôn 'hub'. `acknowledged_by` giữ id (đường admin) và che ở đường owner.
       await repo.createAuditLog({ action: 'alert.acknowledged', entityType: 'alert', entityId: id, actor: HUB_ACTOR });
-      await recordAckWrite(store, actor, tenantId, ctx, { alertId: id }, tx);
+      await recordAckWrite(store, actor, tenantId, label, ctx, { alertId: id }, tx);
     }
     const a = await repo.findAlertById(id);
     return { id, state: a?.state, acknowledgedAt: a?.acknowledgedAt ?? null, acknowledgedBy: a?.acknowledgedBy ?? null, changed: r.changed };
@@ -234,6 +239,7 @@ export async function ackAllAlerts(store: AlertStore, body: unknown, q: Record<s
   }
   const projects: { id: string; acknowledged: number }[] = [];
   for (const tenantId of [...byTenant.keys()].sort()) {
+    const label = await projectLabel(store, tenantId);
     const acked = await store.tenantTx(tenantId, async (tx) => {
       const repo = store.forTenant(tenantId, tx);
       const hit = await repo.ackAlertsByIds(byTenant.get(tenantId) ?? [], actor, now);
@@ -245,7 +251,7 @@ export async function ackAllAlerts(store: AlertStore, body: unknown, q: Record<s
           actor: HUB_ACTOR, // ADR-0277: không id admin ở audit tenant
           metadata: { count: hit.length, ids: hit },
         });
-        await recordAckWrite(store, actor, tenantId, ctx, { count: hit.length }, tx);
+        await recordAckWrite(store, actor, tenantId, label, ctx, { count: hit.length }, tx);
       }
       return hit.length;
     });

@@ -129,6 +129,19 @@ export class TenantScopedRepository {
     return new Sub(this.prisma, this.tenantId);
   }
 
+  // --- Project ---
+
+  /**
+   * CHỈ gọi trong transaction: khoá dòng project của CHÍNH tenant này và đọc hạn mức hiện tại — hai lượt ghi đè song
+   * song xếp hàng, `before` trong nhật ký là giá trị thật bị ghi đè. `NO KEY UPDATE` (đúng mức UPDATE cột thường lấy):
+   * không chặn `FOR KEY SHARE` của khoá ngoại nên ingest của project không phải chờ.
+   */
+  async lockProjectStorageQuota(): Promise<number | null> {
+    const rows = await this.prisma.$queryRaw<{ storageQuotaMb: number | null }[]>`
+      SELECT storage_quota_mb AS "storageQuotaMb" FROM "hub"."projects" WHERE id = ${this.tenantId}::uuid FOR NO KEY UPDATE`;
+    return rows[0]?.storageQuotaMb ?? null;
+  }
+
   // --- Sources ---
   async findSources(where: Prisma.SourceWhereInput = {}) {
     return this.prisma.source.findMany({
