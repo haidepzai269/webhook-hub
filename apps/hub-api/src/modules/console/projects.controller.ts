@@ -22,6 +22,7 @@ import {
   API_SCOPES,
   OWNER_GRANTED_API_SCOPES,
   parseStorageLevel,
+  logger,
   quotaBytesFor,
   PROJECT_SLUG_RE,
   apiKeyPrefix,
@@ -37,6 +38,8 @@ import { AuditActor, HUB_ACTOR } from '../auth/audit-actor';
 import { createApiKeyWithSource } from './api-key-create';
 import { ProjectScopeGuard } from './project-scope.guard';
 import { OperatorGuard } from './operator.guard';
+import { AdminAuditService } from '../admin/admin-audit.service';
+import { adminRequestContext } from '../admin/admin-request-context';
 import { NoProjectScope, RequireScope } from '../service-api/require-scope.decorator';
 import { RequestWithPrincipal, UserPrincipal } from '../service-api/principal';
 
@@ -182,7 +185,7 @@ export class ProjectsController {
   @Put(':projectId/storage-quota')
   @UseGuards(OperatorGuard)
   @NoProjectScope('ghi đè hạn mức — CHỈ operator (OperatorGuard), project bất kỳ')
-  async setStorageQuota(@Param('projectId') projectId: string, @Body() body: any) {
+  async setStorageQuota(@Req() req: RequestWithPrincipal, @Param('projectId') projectId: string, @Body() body: any) {
     const project = await this.requireProject(projectId);
     const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : null;
     const v = body?.storageQuotaMb;
@@ -199,7 +202,17 @@ export class ProjectsController {
         actor: HUB_ACTOR, // ADR-0277: route chỉ admin gọi, đổi hạn mức là hành động của hub — không lộ id admin cho owner
         metadata: { before, after: v },
       });
+      // ADR-0287: danh tính admin chỉ ở nhật ký admin + log server, không ở audit tenant.
+      await new AdminAuditService(this.prisma).recordProjectWrite(
+        me(req).id,
+        projectId,
+        (project as { slug?: string }).slug ?? projectId,
+        { ...adminRequestContext(req), meta: { before, after: v } },
+        tx,
+      );
     });
+    const { path: route, requestId } = adminRequestContext(req);
+    logger.info({ operator: me(req).id, projectId, method: 'PUT', route, requestId }, 'operator.write');
     return { id: projectId, storageQuotaMb: v, quotaBytes: quotaBytesFor(v) };
   }
 

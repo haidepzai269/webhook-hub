@@ -78,6 +78,7 @@ function fakeStore(
   const calls: any[] = [];
   const audits: any[] = [];
   const authAudits: any[] = [];
+  const adminRows: any[] = [];
   const ackResults = [...(opts.ackResults ?? [])];
   const repo = (tenantId: string) => ({
     ackAlert: async () => ackResults.shift() ?? { found: false, changed: false },
@@ -122,9 +123,10 @@ function fakeStore(
     findProjectById: async (id: string) => ((opts.projects ?? [A, B]).includes(id) ? { id } : null),
     findExistingProjectIds: async (ids: string[]) => ids.filter((id) => (opts.projects ?? [A, B]).includes(id)),
     identity: () => idn,
+    adminAudit: () => ({ insert: async (x: any) => ({ id: String(adminRows.push(x)) }) }),
     $transaction: async (fn: any) => fn({}),
   };
-  return { store, calls, audits, authAudits };
+  return { store, calls, audits, authAudits, adminRows };
 }
 
 describe('GET /api/v1/alerts — kiểm đầu vào (400 bad_request kèm field)', () => {

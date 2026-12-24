@@ -49,21 +49,26 @@ describe('QT7 console — server', () => {
   it('operator ghi đè hạn mức: OperatorGuard; 1–102400 hoặc null; ghi + audit cùng transaction; body sai -> 422 validation', async () => {
     expect(Reflect.getMetadata(GUARDS_METADATA, ProjectsController.prototype.setStorageQuota)).toEqual([OperatorGuard]);
     const writes: any[] = [];
+    const adminRows: any[] = [];
+    const adminReq: any = { method: 'PUT', path: '/q', headers: {}, ip: '1.2.3.4', principal: { kind: 'user', id: 'adm', isOperator: true } };
     const prisma: any = {
-      findProjectById: async () => ({ id: P, storageQuotaMb: null }),
+      adminAudit: (tx: any) => ({ insert: async (a: any) => ({ id: String(adminRows.push({ ...a, tx: !!tx })) }) }),
+      findProjectById: async () => ({ id: P, slug: 'a', storageQuotaMb: null }),
       tenantTx: async (_t: string, fn: any) => fn({ tx: true }),
       setProjectStorageQuota: async (id: string, mb: number | null, tx: any) => writes.push({ id, mb, tx: !!tx }),
       forTenant: (_t: string, tx: any) => ({ createAuditLog: async (a: any) => writes.push({ audit: a.action, meta: a.metadata, actor: a.actor, tx: !!tx }) }),
     };
     const ctrl = new ProjectsController(prisma);
-    expect(await ctrl.setStorageQuota(P, { storageQuotaMb: 200 })).toEqual({ id: P, storageQuotaMb: 200, quotaBytes: 200 * MB });
+    expect(await ctrl.setStorageQuota(adminReq, P, { storageQuotaMb: 200 })).toEqual({ id: P, storageQuotaMb: 200, quotaBytes: 200 * MB });
     expect(writes).toEqual([
       { id: P, mb: 200, tx: true },
       { audit: 'project.storage_quota_changed', meta: { before: null, after: 200 }, actor: 'hub', tx: true }, // ADR-0277: không id admin ở audit tenant
     ]);
-    expect((await ctrl.setStorageQuota(P, { storageQuotaMb: null })).storageQuotaMb).toBeNull();
+    expect((await ctrl.setStorageQuota(adminReq, P, { storageQuotaMb: null })).storageQuotaMb).toBeNull();
+    // ADR-0287: nhật ký admin cùng transaction, mang id admin (chỉ admin đọc)
+    expect(adminRows[0]).toMatchObject({ actorId: 'adm', action: 'project.write', targetProjectId: P, targetLabel: 'a', tx: true });
     for (const bad of [{ storageQuotaMb: 0 }, { storageQuotaMb: 1.5 }, { storageQuotaMb: '50' }, { storageQuotaMb: 50, x: 1 }, null]) {
-      expect((await errOf(ctrl.setStorageQuota(P, bad))).status).toBe(422); // khuôn validation của controller (invalid())
+      expect((await errOf(ctrl.setStorageQuota(adminReq, P, bad))).status).toBe(422); // khuôn validation của controller (invalid())
     }
   });
 
