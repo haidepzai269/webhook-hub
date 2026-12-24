@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { PrismaService } from '@hub/database';
 import { JwtService } from '@nestjs/jwt';
-import { describeDb, newTestPrisma } from '../../../libs/database/test/support/test-db';
+import { describeDb, newTestPrisma, purgeAdminAuditForTestUsers } from '../../../libs/database/test/support/test-db';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { AuthRateLimiter } from '../src/modules/auth/rate-limit';
 import { loadAuthConfig } from '../src/modules/auth/auth-config';
@@ -34,6 +34,7 @@ describeDb('CB3 API cảnh báo (Postgres, hub_app)', () => {
     await owner.auditLog.deleteMany({ where: { tenantId: { in: [A, B] } } });
     await owner.alert.deleteMany({ where: { tenantId: { in: [A, B] } } });
     await owner.authAudit.deleteMany({ where: { userId: { in: users } } });
+    await purgeAdminAuditForTestUsers(owner, users); // ADR-0287: ack ghi project.write (FK actor_id)
     await owner.user.deleteMany({ where: { id: { in: users } } });
     await owner.project.deleteMany({ where: { id: { in: [A, B] } } });
     await Promise.all([owner.$disconnect(), app.$disconnect(), svc.$disconnect()]);

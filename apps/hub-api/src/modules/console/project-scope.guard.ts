@@ -49,7 +49,8 @@ export async function resolveProjectScope(prisma: ScopeStore, raw: unknown, prin
  * `projectId` lấy từ path (`/api/v1/projects/:projectId/*`) hoặc query (`?projectId=`) — CHỖ DUY NHẤT console đọc nó.
  * Đặt `request.tenantId` (đọc bởi `@CurrentTenant()`) + `principal.tenantId/scopes`.
  * Operator vào project mình không là thành viên (`viaOperator`): đặt `principal.viaOperator` (audit tenant ghi `actor='hub'`),
- * ghi `project.view` ở `admin_audit_log` (gộp theo cửa sổ, chỉ admin đọc — ADR-0277) và log server `operator.access`.
+ * ghi `project.view` ở `admin_audit_log` (gộp theo cửa sổ, chỉ admin đọc — ADR-0277) và log server `operator.access`;
+ * request ghi (khác GET/HEAD) thêm một dòng `project.write` (ADR-0287) và log `operator.write`.
  * KHÔNG còn ghi `audit_logs` của tenant (owner đọc được -> lộ admin đã vào).
  */
 @Injectable()
@@ -97,7 +98,14 @@ export class ProjectScopeGuard implements CanActivate {
       logger.info({ operator: principal.id, projectId: scope.projectId }, 'operator.access');
       const method = String(req.method ?? '').toUpperCase();
       if (method !== 'GET' && method !== 'HEAD') {
-        // ADR-0277 mục 6b: thao tác GHI của admin chỉ truy ra qua log server (không PII; id, không email).
+        // ADR-0287: thao tác GHI của admin để lại dòng `project.write` (ghi TRƯỚC handler, fail-đóng — tức là ghi nhận
+        // YÊU CẦU ghi, kể cả khi handler từ chối sau đó) và log server (không PII; id, không email).
+        await this.adminAudit.recordProjectWrite(principal.id, scope.projectId, scope.projectSlug, {
+          method,
+          path,
+          requestId: (req as RequestWithId).requestId ?? null,
+          ip: clientIp(req),
+        });
         logger.info({ operator: principal.id, projectId: scope.projectId, method, route: path, requestId: (req as RequestWithId).requestId }, 'operator.write');
       }
     }

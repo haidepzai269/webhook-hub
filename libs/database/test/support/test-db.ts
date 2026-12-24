@@ -33,10 +33,11 @@ export function newTestPrisma(role: TestDbRole = 'app', urlOverride?: string): P
  */
 export async function purgeAdminAuditForTestUsers(owner: PrismaClient, userIds: string[]): Promise<void> {
   if (userIds.length === 0) return;
-  await owner.$executeRawUnsafe('ALTER TABLE hub.admin_audit_log DISABLE TRIGGER USER');
-  try {
-    await owner.$executeRawUnsafe('DELETE FROM hub.admin_audit_log WHERE actor_id = ANY($1::uuid[])', userIds);
-  } finally {
-    await owner.$executeRawUnsafe('ALTER TABLE hub.admin_audit_log ENABLE TRIGGER USER');
-  }
+  // MỘT transaction: `ALTER TABLE` giữ khoá SHARE ROW EXCLUSIVE tới COMMIT -> không phiên nào khác (worker verify:db thứ
+  // hai) thấy trigger đang tắt hay chen DISABLE/ENABLE vào giữa; lỗi thì ROLLBACK cả lệnh tắt.
+  await owner.$transaction([
+    owner.$executeRawUnsafe('ALTER TABLE hub.admin_audit_log DISABLE TRIGGER USER'),
+    owner.$executeRawUnsafe('DELETE FROM hub.admin_audit_log WHERE actor_id = ANY($1::uuid[])', userIds),
+    owner.$executeRawUnsafe('ALTER TABLE hub.admin_audit_log ENABLE TRIGGER USER'),
+  ]);
 }

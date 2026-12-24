@@ -52,6 +52,32 @@ export class AdminAuditService {
     return this.prisma.adminAudit(tx).insert(input);
   }
 
+  /**
+   * ADR-0287: thao tác GHI của admin trên một project -> MỘT dòng `project.write` MỖI lần (KHÔNG gộp như `project.view`),
+   * chỉ admin đọc. Tạm thời cho tới khi S2b/S3c có hành động riêng. Truyền `tx` để cùng commit với hành động.
+   */
+  async recordProjectWrite(
+    adminId: string,
+    projectId: string,
+    label: string,
+    ctx: ProjectViewContext & { method: string; meta?: Record<string, unknown> },
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    await this.record(
+      {
+        actorId: adminId,
+        action: 'project.write',
+        targetKind: 'project',
+        targetProjectId: projectId,
+        targetLabel: label,
+        meta: { method: ctx.method, path: (ctx.path ?? '').slice(0, 200), ...ctx.meta },
+        requestId: ctx.requestId ?? null,
+        ip: ctx.ip ?? null,
+      },
+      tx,
+    );
+  }
+
   /** Số khoá đang giữ (test trần kích thước). */
   get size(): number {
     return this.seen.size;

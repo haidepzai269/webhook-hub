@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { Reflector } from '@nestjs/core';
 import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { PrismaService } from '@hub/database';
+import { logger } from '@hub/common';
 import { describeDb, newTestPrisma, purgeAdminAuditForTestUsers } from '../../../libs/database/test/support/test-db';
 import { ProjectScopeGuard } from '../src/modules/console/project-scope.guard';
 import { ProjectsController } from '../src/modules/console/projects.controller';
@@ -104,13 +105,28 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
         expect(String((e as Error).message)).toMatch(/chỉ ghi thêm/);
       }
     }
-    // (3) tạm vô hiệu trigger: hub_app VẪN lỗi permission denied -> REVOKE hoạt động độc lập trigger
-    await owner.$executeRawUnsafe(`ALTER TABLE hub.admin_audit_log DISABLE TRIGGER USER`);
-    try {
-      for (const sql of [updateSql, deleteSql, truncSql]) expect(await fails(sql)).toMatch(/permission denied/i);
-    } finally {
-      await owner.$executeRawUnsafe(`ALTER TABLE hub.admin_audit_log ENABLE TRIGGER USER`);
-    }
+    // (3) vô hiệu trigger: hub_app VẪN lỗi permission denied -> REVOKE hoạt động độc lập trigger. Tất cả trong MỘT
+    // transaction của owner rồi ROLLBACK: trạng thái "trigger tắt" không bao giờ được commit, worker khác không thấy.
+    const rollback = new Error('rollback có chủ đích');
+    await expect(
+      owner.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`ALTER TABLE hub.admin_audit_log DISABLE TRIGGER USER`);
+        await tx.$executeRawUnsafe(`SET LOCAL ROLE hub_app`);
+        expect(await tx.$queryRaw<{ u: string }[]>`SELECT current_user::text AS u`).toEqual([{ u: 'hub_app' }]);
+        for (const sql of [updateSql, deleteSql, truncSql]) {
+          await tx.$executeRawUnsafe('SAVEPOINT s');
+          let message = 'KHÔNG LỖI';
+          try {
+            await tx.$executeRawUnsafe(sql);
+          } catch (e) {
+            message = String((e as Error).message);
+          }
+          expect(message).toMatch(/permission denied/i);
+          await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT s');
+        }
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
     expect(await owner.adminAuditLog.count({ where: { id: row.id } })).toBe(1);
   });
 
@@ -144,6 +160,46 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
     expect(await owner.adminAuditLog.count({ where: { actorId: member } })).toBe(0);
   });
 
+  it('dọn fixture là MỘT transaction: khi DELETE đang chờ khoá dòng, phiên khác KHÔNG thấy trigger bị tắt', async () => {
+    const u = (await owner.user.create({ data: { email: `ad-purge-${run}@t.vn`, name: 'P' } })).id;
+    users.push(u);
+    await app.$executeRaw`INSERT INTO hub.admin_audit_log (actor_id, action, target_kind, target_label) VALUES (${u}::uuid, 'project.view', 'project', 'purge')`;
+    const blocker = newTestPrisma('owner');
+    const sleep = () => new Promise((r) => setTimeout(r, 50));
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const holding = blocker.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM hub.admin_audit_log WHERE actor_id = ${u}::uuid FOR UPDATE`;
+        locked();
+        await held;
+      },
+      { timeout: 20_000 },
+    );
+    try {
+      await isLocked;
+      const purge = purgeAdminAuditForTestUsers(owner, [u]);
+      let waiting = 0n;
+      for (let i = 0; i < 100 && waiting === 0n; i++) {
+        await sleep();
+        [{ n: waiting }] = await blocker.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'DELETE FROM hub.admin_audit_log WHERE actor_id%'`;
+      }
+      expect(Number(waiting)).toBeGreaterThan(0);
+      const off = await blocker.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM pg_trigger WHERE tgrelid = 'hub.admin_audit_log'::regclass AND NOT tgisinternal AND tgenabled = 'D'`;
+      expect(Number(off[0].n)).toBe(0);
+      release();
+      await purge;
+      await holding;
+      expect(await owner.adminAuditLog.count({ where: { actorId: u } })).toBe(0);
+    } finally {
+      release();
+      await holding.catch(() => undefined);
+      await blocker.$disconnect();
+    }
+  }, 30_000);
+
   it('owner đọc audit-logs + page + facets với DB đã seed dòng operator.access CŨ -> không thấy dòng đó, không thấy giá trị chỉ sinh ra từ nó', async () => {
     const sentinelType = `zz_oa_type_${run}`;
     await owner.auditLog.createMany({
@@ -172,7 +228,7 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
   it("actor='hub': quota, ack cảnh báo, storage clean job — audit_logs và cột *_by của tenant KHÔNG chứa id admin; owner đọc alert -> acknowledgedBy 'hub'", async () => {
     // quota (route chỉ admin): luôn 'hub'
     const projects = new ProjectsController(svc);
-    await projects.setStorageQuota(X, { storageQuotaMb: 200 });
+    await projects.setStorageQuota(reqFor(principal(admin, true), X, 'PUT', '/api/v1/projects/x/storage-quota'), X, { storageQuotaMb: 200 });
     // ack cảnh báo
     const alertId = randomUUID();
     await owner.alert.create({ data: { id: alertId, tenantId: X, rule: 'destination.failing', severity: 'warning', subjectType: 'destination', subjectId: randomUUID(), openedAt: new Date(), lastSeenAt: new Date(), facts: {} } });
@@ -253,6 +309,62 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
     expect(list.find((i) => i.id === byMember.id)!.invitedBy).toBe(member);
     expect(JSON.stringify(list)).not.toContain(admin);
     expect((await owner.emailToken.findUnique({ where: { id: byAdmin.id } }))!.invitedBy).toBe(admin); // accept còn cần id thật
+  });
+
+  const writeRows = () => owner.adminAuditLog.findMany({ where: { actorId: admin, targetProjectId: X, action: 'project.write' }, orderBy: { id: 'asc' } });
+
+  it('ADR-0287: mỗi request GHI của admin không-thành-viên -> một project.write (không gộp); GET/HEAD và thành viên thì không; owner không thấy', async () => {
+    const before = (await writeRows()).length;
+    const guard = new ProjectScopeGuard(svc, new Reflector(), new AdminAuditService(svc));
+    for (const method of ['GET', 'HEAD', 'POST', 'POST', 'DELETE']) await guard.canActivate(gctx(reqFor(principal(admin, true), X, method, '/api/v1/sources'), 'storage:write'));
+    await guard.canActivate(gctx(reqFor(principal(member, true), X, 'POST', '/x'), 'storage:write'));
+    const rows = (await writeRows()).slice(before);
+    expect(rows.map((r) => (r.meta as any).method)).toEqual(['POST', 'POST', 'DELETE']);
+    expect(rows[0]).toMatchObject({ targetKind: 'project', targetLabel: `ad-x-${run}`, meta: { method: 'POST', path: '/api/v1/sources' } });
+    expect(await owner.adminAuditLog.count({ where: { actorId: member } })).toBe(0);
+    const ownerVisible = JSON.stringify(await svc.forTenant(X).findAuditLogs({ limit: 200 }), (_k, v) => (typeof v === 'bigint' ? v.toString() : v));
+    expect(ownerVisible).not.toContain('project.write');
+    expect(ownerVisible).not.toContain(admin);
+  });
+
+  it('ADR-0287: route chỉ-admin không qua ProjectScopeGuard (hạn mức, ack, ack-all) cũng để lại project.write; hạn mức thêm log operator.write đủ id/project/route/requestId', async () => {
+    const before = (await writeRows()).length;
+    const info = jest.spyOn(logger, 'info');
+    try {
+      const req = { ...reqFor(principal(admin, true), X, 'PUT', `/api/v1/projects/${X}/storage-quota`), requestId: `rq-${run}` };
+      await new ProjectsController(svc).setStorageQuota(req, X, { storageQuotaMb: 300 });
+      expect(info.mock.calls.filter((c: any[]) => c[1] === 'operator.write').map((c) => c[0])).toEqual([
+        { operator: admin, projectId: X, method: 'PUT', route: `/api/v1/projects/${X}/storage-quota`, requestId: `rq-${run}` },
+      ]);
+    } finally {
+      info.mockRestore();
+    }
+    const ids = [randomUUID(), randomUUID()];
+    for (const id of ids) await owner.alert.create({ data: { id, tenantId: X, rule: 'destination.failing', severity: 'warning', subjectType: 'destination', subjectId: randomUUID(), openedAt: new Date(), lastSeenAt: new Date(), facts: {} } });
+    await ackAlert(svc, ids[0], admin);
+    await ackAlert(svc, ids[0], admin); // không đổi gì -> không thêm dòng
+    await ackAllAlerts(svc, { ids }, {}, admin);
+    const rows = (await writeRows()).slice(before);
+    expect(rows.map((r) => r.meta)).toEqual([
+      expect.objectContaining({ method: 'PUT', after: 300 }),
+      expect.objectContaining({ method: 'POST', alertId: ids[0] }),
+      expect.objectContaining({ method: 'POST', count: 1 }),
+    ]);
+    expect(rows[0].requestId).toBe(`rq-${run}`);
+  });
+
+  it('ADR-0288: thư mời do admin không-thành-viên gửi mang tên hub, không tên/email admin; thành viên mời giữ tên mình', async () => {
+    const mails: any[] = [];
+    const members = new MembersService(svc, { send: async (m: any) => void mails.push(m) } as any, { webPublicUrl: '' } as any);
+    const areq = await asOutsideAdmin('manage:members');
+    await members.invite({ ...areq.principal, name: 'Tên Riêng Admin' }, X, { email: `mail-a-${run}@t.vn`, role: 'viewer' }, {} as any);
+    await members.invite({ ...principal(member, false), name: 'Chị Chủ', viaOperator: false }, X, { email: `mail-m-${run}@t.vn`, role: 'viewer' }, {} as any);
+    expect(mails).toHaveLength(2);
+    const byAdmin = JSON.stringify(mails[0]);
+    expect(byAdmin).toContain('Webhook Hub mời bạn vào project');
+    expect(byAdmin).not.toContain('Tên Riêng Admin');
+    expect(byAdmin).not.toContain(admin);
+    expect(JSON.stringify(mails[1])).toContain('Chị Chủ mời bạn vào project');
   });
 
   it('thành viên thật ghi audit tenant với id thật của mình (không đổi)', async () => {

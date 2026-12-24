@@ -12,6 +12,8 @@ import { notifyAccessRevoked } from '../realtime/access-revocation';
 
 /** Lời mời sống 7 ngày (SPEC-auth §5.9). */
 const INVITE_TTL_MS = 7 * 86_400_000;
+/** Tên hiển thị của hub trong thư (trùng chữ ký cuối thư). */
+const HUB_MAIL_NAME = 'Webhook Hub';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function http(status: HttpStatus, error: string, message: string): HttpException {
@@ -77,7 +79,8 @@ export class MembersService {
     // Mail SAU COMMIT, không chặn response; lỗi chỉ log (người mời có thể mời lại).
     const link = `${this.cfg.webPublicUrl || 'http://localhost:3000'}/invite?token=${token}`;
     void this.mail
-      .send({ to: email, ...mailTemplates.invite(link, project?.name ?? '', role, p.name || maskEmail(p.email)) })
+      // ADR-0288: admin không-thành-viên mời -> thư mang tên hub, không lộ tên/email admin cho người nhận.
+      .send({ to: email, ...mailTemplates.invite(link, project?.name ?? '', role, p.viaOperator ? HUB_MAIL_NAME : p.name || maskEmail(p.email)) })
       .catch((err) => logger.warn({ err: (err as Error).message, to: maskEmail(email) }, 'Gửi mail mời thất bại'));
     return { id: created.id, email, role, expiresAt: created.expiresAt };
   }
