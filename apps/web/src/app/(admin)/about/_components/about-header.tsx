@@ -10,8 +10,8 @@ import { Monitor, Moon, Sun } from "lucide-react";
 
 import { nextLocale } from "@/lib/i18n/dictionary";
 import { useLocale, useT } from "@/lib/i18n/use-t";
+import { PREFERENCE_DEFAULTS } from "@/lib/preferences/preferences-config";
 import { THEME_MODE_VALUES, type ThemeMode } from "@/lib/preferences/theme";
-import { applyThemeMode, subscribeToSystemTheme } from "@/lib/preferences/theme-utils";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 import styles from "../about.module.css";
@@ -29,18 +29,19 @@ export function AboutHeader() {
   const router = useRouter();
   const setPreference = usePreferencesStore((s) => s.setPreference);
   const stored = usePreferencesStore((s) => s.values.theme_mode);
+  const previewThemeMode = usePreferencesStore((s) => s.previewThemeMode);
   const synced = usePreferencesStore((s) => s.isSynced);
   const mode: ThemeMode = synced ? stored : "system";
 
-  // Không có cookie -> theo hệ thống (mặc định của console là sáng). Không ghi cookie, không hoàn tác khi rời trang:
-  // store đã đọc "system" từ DOM, đổi riêng DOM sẽ lệch với store.
+  // Chưa có cookie -> theo hệ thống (mặc định của console là sáng); không ghi cookie. Rời trang thì trả cả DOM lẫn
+  // store về mặc định. Provider tự nghe đổi giao diện hệ thống khi store ở "system".
   useLayoutEffect(() => {
     if (hasThemeCookie()) return;
-    applyThemeMode("system");
-    return subscribeToSystemTheme(() => {
-      if (!hasThemeCookie()) applyThemeMode("system");
-    });
-  }, []);
+    previewThemeMode("system");
+    return () => {
+      if (!hasThemeCookie()) previewThemeMode(PREFERENCE_DEFAULTS.theme_mode);
+    };
+  }, [previewThemeMode]);
 
   const Icon = ICONS[mode];
   const next = THEME_MODE_VALUES[(THEME_MODE_VALUES.indexOf(mode) + 1) % THEME_MODE_VALUES.length];
@@ -74,10 +75,10 @@ export function AboutHeader() {
         >
           <Icon size={17} aria-hidden="true" />
         </button>
-        <Link href="/login" className={styles.textLink}>
+        <Link href="/login" className={`${styles.textLink} ${styles.headerLogin}`}>
           {t("about.nav.login")}
         </Link>
-        <Link href="/register" className={`${styles.primary} ${styles.headerCta}`}>
+        <Link href="/register" className={styles.primary}>
           {t("about.nav.register")}
         </Link>
       </div>

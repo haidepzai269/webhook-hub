@@ -36,9 +36,9 @@ export function AboutMotion({ children, className }: { children: ReactNode; clas
           },
         );
         gsap.from("[data-bar]", {
-          scaleY: 0,
-          transformOrigin: "bottom",
-          duration: 0.5,
+          y: 28,
+          opacity: 0,
+          duration: 0.45,
           stagger: 0.12,
           ease: "power2.out",
           scrollTrigger: { trigger: "[data-ladder]", start: "top 85%", once: true },

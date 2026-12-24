@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 
-import { Pause, Play } from "lucide-react";
+import { Database, Inbox, Pause, Play, Send, ShieldCheck, Shuffle } from "lucide-react";
 
 import { BrandLogo } from "@/components/flow/brand-logo";
 import { BRAND_LOGOS } from "@/components/flow/brand-logos";
@@ -12,14 +12,32 @@ import styles from "../about.module.css";
 import { gsap, MOTION_OK, ScrollTrigger, useGSAP } from "./gsap";
 
 const STATIONS = [
-  { id: "sources", title: "about.pipe.sources", note: "about.pipe.sources.note" },
-  { id: "verify", title: "about.pipe.verify", note: "about.pipe.verify.note" },
-  { id: "commit", title: "about.pipe.commit", note: "about.pipe.commit.note" },
-  { id: "normalize", title: "about.pipe.normalize", note: "about.pipe.normalize.note" },
-  { id: "deliver", title: "about.pipe.deliver", note: "about.pipe.deliver.note" },
+  { id: "sources", icon: Inbox, title: "about.pipe.sources", note: "about.pipe.sources.note", chip: null },
+  {
+    id: "verify",
+    icon: ShieldCheck,
+    title: "about.pipe.verify",
+    note: "about.pipe.verify.note",
+    chip: "verify(rawBytes)",
+  },
+  { id: "commit", icon: Database, title: "about.pipe.commit", note: "about.pipe.commit.note", chip: "COMMIT → 2xx" },
+  {
+    id: "normalize",
+    icon: Shuffle,
+    title: "about.pipe.normalize",
+    note: "about.pipe.normalize.note",
+    chip: "payment.received",
+  },
+  {
+    id: "deliver",
+    icon: Send,
+    title: "about.pipe.deliver",
+    note: "about.pipe.deliver.note",
+    chip: "webhook-signature",
+  },
 ] as const;
 
-/** Năm trạm cách đều nhau (ngang >= 1024px, dọc ở dưới) nên gói tin chỉ cần translate theo %. */
+/** Năm trạm cách đều nhau (ngang >= 1024px, dọc ở dưới) nên gói tin chỉ cần translate theo %, ray chỉ cần scale. */
 export function Pipeline() {
   const t = useT();
   const root = useRef<HTMLElement>(null);
@@ -32,32 +50,42 @@ export function Pipeline() {
       const mm = gsap.matchMedia(root);
       mm.add({ wide: "(min-width: 1024px)", narrow: "(max-width: 1023.98px)", motion: MOTION_OK }, (ctx) => {
         if (!ctx.conditions?.motion) return;
-        const axis = ctx.conditions.wide ? "xPercent" : "yPercent";
-        const rings = gsap.utils.toArray<HTMLElement>("[data-ring]", root.current);
-        const pulse = (tl: gsap.core.Timeline, i: number) =>
+        const wide = ctx.conditions.wide;
+        const axis = wide ? "xPercent" : "yPercent";
+        const scale = wide ? "scaleX" : "scaleY";
+        const q = gsap.utils.selector(root);
+        const lit = q("[data-lit]");
+        const rings = q("[data-ring]");
+        const chips = q("[data-chip]");
+
+        // Không chuyển động (hoặc không JS) -> mọi trạm sáng, ray đầy. Có chuyển động -> bắt đầu từ trạm đầu.
+        gsap.set(lit.slice(1), { opacity: 0 });
+        gsap.set(chips.slice(1), { opacity: 0.65 });
+        gsap.set("[data-fill]", { [scale]: 0 });
+
+        const tl = gsap.timeline({ repeat: -1, paused: true });
+        const arrive = (i: number) => {
+          tl.to(lit[i], { opacity: 1, duration: 0.25 });
+          tl.to(chips[i], { opacity: 1, duration: 0.25 }, "<");
           tl.fromTo(
             rings[i],
-            { scale: 0.6, opacity: 0.9 },
-            { scale: 2.2, opacity: 0, duration: 0.7, ease: "power1.out", immediateRender: false },
+            { scale: 0.9, opacity: 0.9 },
+            { scale: 1.7, opacity: 0, duration: 0.7, ease: "power1.out", immediateRender: false },
+            "<",
           );
-
-        const tl = gsap.timeline({ repeat: -1, repeatDelay: 0.8, paused: true });
+        };
         tl.set("[data-packet]", { [axis]: 0, autoAlpha: 1 });
-        pulse(tl, 0);
+        arrive(0);
         for (let i = 1; i < STATIONS.length; i++) {
-          tl.to("[data-packet]", { [axis]: i * 25, duration: 0.8, ease: "power2.inOut" }, "-=0.2");
-          pulse(tl, i);
-          // 2xx quay về bên gửi đúng lúc COMMIT xong.
-          if (STATIONS[i].id === "commit") {
-            tl.fromTo(
-              "[data-ack]",
-              { opacity: 0, y: 8 },
-              { opacity: 1, y: 0, duration: 0.4, immediateRender: false },
-              "<",
-            );
-          }
+          tl.to("[data-packet]", { [axis]: i * 25, duration: 0.8, ease: "power2.inOut" }, "-=0.25");
+          tl.to("[data-fill]", { [scale]: i / 4, duration: 0.8, ease: "power2.inOut" }, "<");
+          arrive(i);
         }
-        tl.to("[data-packet]", { autoAlpha: 0, duration: 0.3 });
+        tl.to("[data-packet]", { autoAlpha: 0, duration: 0.3 }, "+=1");
+        tl.to(lit.slice(1), { opacity: 0, duration: 0.4 }, "<");
+        tl.to(chips.slice(1), { opacity: 0.65, duration: 0.4 }, "<");
+        tl.to("[data-fill]", { opacity: 0, duration: 0.4 }, "<");
+        tl.set("[data-fill]", { [scale]: 0, opacity: 1 });
         timeline.current = tl;
 
         ScrollTrigger.create({
@@ -85,29 +113,35 @@ export function Pipeline() {
     <section ref={root} className={styles.pipeline} aria-label={t("about.pipe.label")}>
       <div className={styles.track}>
         <span className={styles.rail} aria-hidden="true">
+          <span className={styles.fill} data-fill />
           <span className={styles.packetLane} data-packet>
             <span className={styles.packet} />
           </span>
         </span>
         <ol className={styles.stations}>
           {STATIONS.map((s) => (
-            <li key={s.id} data-station={s.id}>
+            <li key={s.id}>
               <span className={styles.node} aria-hidden="true">
+                <s.icon className={styles.nodeIcon} />
+                <span className={styles.lit} data-lit>
+                  <s.icon className={styles.nodeIcon} />
+                </span>
                 <span className={styles.ring} data-ring />
               </span>
               <div className={styles.stationText}>
                 <h2>{t(s.title)}</h2>
                 <p>{t(s.note)}</p>
-                {s.id === "sources" && (
-                  <span className={styles.logos} aria-hidden="true">
+                {s.chip ? (
+                  <code className={styles.chip} data-chip>
+                    {s.chip}
+                  </code>
+                ) : (
+                  <span className={styles.logos} aria-hidden="true" data-chip>
                     {["payos", "sepay", "github", "stripe"].map((id) => (
-                      <BrandLogo key={id} logo={BRAND_LOGOS[id]} size={20} />
+                      <span key={id}>
+                        <BrandLogo logo={BRAND_LOGOS[id]} size={18} />
+                      </span>
                     ))}
-                  </span>
-                )}
-                {s.id === "commit" && (
-                  <span className={styles.ackChip} data-ack>
-                    COMMIT → 2xx
                   </span>
                 )}
               </div>

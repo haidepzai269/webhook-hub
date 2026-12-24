@@ -83,7 +83,9 @@ export function ShapeDemo() {
   const t = useT();
   const [id, setId] = useState<Id>("sepay");
   const sample = SAMPLES[id];
-  const output = { type: "payment.received", source: id, normalized: true, data: sample.data };
+  const output = { type: "payment.received", source: id, normalized: true, data: { ...sample.data, raw: "__RAW__" } };
+  // data.raw = body gốc nguyên vẹn; ở đây rút thành {…} cho gọn.
+  const outputText = JSON.stringify(output, null, 2).replace('"__RAW__"', "{…}");
 
   return (
     <div className={styles.shape}>
@@ -103,7 +105,7 @@ export function ShapeDemo() {
         </figure>
         <figure>
           <figcaption>{t("about.shape.out")}</figcaption>
-          <pre className={`${styles.code} ${styles.codeOut}`}>{JSON.stringify(output, null, 2)}</pre>
+          <pre className={`${styles.code} ${styles.codeOut}`}>{outputText}</pre>
         </figure>
       </div>
       <p className={styles.note}>{t("about.shape.note")}</p>

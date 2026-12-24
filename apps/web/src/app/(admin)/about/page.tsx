@@ -42,7 +42,13 @@ const ACK_STEPS = [
 ] as const;
 
 // libs/messaging/topology.ts: 5 tầng retry.
-const TIERS = [null, "10 s", "1 min", "5 min", "30 min", "2 h"] as const;
+const TIERS = [
+  { n: 10, unit: "about.retry.seconds" },
+  { n: 1, unit: "about.retry.minutes" },
+  { n: 5, unit: "about.retry.minutes" },
+  { n: 30, unit: "about.retry.minutes" },
+  { n: 2, unit: "about.retry.hours" },
+] as const;
 
 const ARCH = [
   { name: "hub-api", key: "about.arch.api" },
@@ -75,12 +81,17 @@ export default async function AboutPage() {
 
         <main id="main">
           <section className={styles.hero}>
-            <h1 className={styles.heroTitle}>{t("about.hero.title")}</h1>
+            <h1 className={styles.heroTitle}>
+              {t("about.hero.title")} <em>{t("about.hero.title.accent")}</em>
+            </h1>
             <div className={styles.heroSide}>
               <p className={styles.lead}>{t("about.hero.lead")}</p>
               <div className={styles.actions}>
                 <Link href="/register" className={styles.primary}>
                   {t("about.hero.cta")}
+                </Link>
+                <Link href="/login" className={`${styles.textLink} ${styles.heroLogin}`}>
+                  {t("about.nav.login")}
                 </Link>
                 <a href={`${DOCS}/QUICKSTART.md`} className={styles.textLink} rel="noopener noreferrer">
                   {t("about.hero.quickstart")}
@@ -131,7 +142,7 @@ export default async function AboutPage() {
             </div>
           </section>
 
-          <section className={`${styles.section} ${styles.ack}`}>
+          <section className={`${styles.section} ${styles.ack} ${styles.band}`}>
             <div className={styles.ackIntro}>
               <h2 className={styles.h2Big}>{t("about.ack.title")}</h2>
               <p className={styles.body}>{t("about.ack.body")}</p>
@@ -171,16 +182,24 @@ export default async function AboutPage() {
             <ShapeDemo />
           </section>
 
-          <section className={styles.section}>
+          <section className={`${styles.section} ${styles.band}`}>
             <h2 className={styles.h2}>{t("about.retry.title")}</h2>
             <p className={styles.body}>{t("about.retry.body")}</p>
             <ol className={styles.ladder} data-ladder>
-              {TIERS.map((delay, i) => (
-                <li key={delay ?? "first"} style={{ "--step": i } as React.CSSProperties}>
-                  <span className={styles.bar} data-bar aria-hidden="true" />
-                  <span>{delay ? t("about.retry.wait", { delay }) : t("about.retry.first")}</span>
+              <li style={{ "--step": 0 } as React.CSSProperties} data-bar>
+                <strong>{t("about.retry.first")}</strong>
+                <span>{t("about.retry.attempt", { n: 1 })}</span>
+              </li>
+              {TIERS.map((tier, i) => (
+                <li key={`${tier.n}${tier.unit}`} style={{ "--step": i + 1 } as React.CSSProperties} data-bar>
+                  <small>{t("about.retry.wait")}</small>
+                  <strong>{t(tier.unit, { n: tier.n })}</strong>
+                  <span>{t("about.retry.attempt", { n: i + 2 })}</span>
                 </li>
               ))}
+              <li className={styles.deadTile} style={{ "--step": 6 } as React.CSSProperties} data-bar>
+                <strong>{t("about.retry.dlq")}</strong>
+              </li>
             </ol>
             <div className={styles.twoNotes}>
               <p>{t("about.retry.dead")}</p>
@@ -228,7 +247,7 @@ Authorization: Bearer hk_…`}
             </dl>
           </section>
 
-          <section className={styles.end} data-reveal>
+          <section className={`${styles.end} ${styles.band}`} data-reveal>
             <h2 className={styles.h2Big}>{t("about.end.title")}</h2>
             <p className={styles.body}>{t("about.end.body")}</p>
             <div className={styles.actions}>
