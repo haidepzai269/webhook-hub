@@ -360,6 +360,16 @@ export class IdentityRepository {
     return rows[0] ?? null;
   }
 
+  /**
+   * ADR-0298: CHỈ gọi trong transaction, TRƯỚC mọi việc thu hồi phiên (và ở refresh, vì refresh có nhánh thu hồi cả
+   * family). `FOR NO KEY UPDATE` chặn `FOR SHARE` ở trên: chờ mọi lượt tạo phiên đang dở COMMIT, rồi câu thu hồi (câu
+   * lệnh RIÊNG, snapshot mới) mới nhìn thấy phiên của chúng. Không chặn `FOR KEY SHARE` của khoá ngoại.
+   * Không nâng từ `FOR SHARE` lên khoá này trong cùng transaction: hai lượt cùng nâng là deadlock.
+   */
+  async lockUserForRevocation(userId: string): Promise<void> {
+    await this.db.$queryRaw`SELECT 1 FROM hub.users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
+  }
+
   /** Đọc KHÔNG khoá, chỉ để biết phải khoá user nào trước `lockSessionByTokenHash`. */
   findSessionUserId(tokenHash: string) {
     return this.db.authSession.findUnique({ where: { tokenHash }, select: { userId: true } });
@@ -401,18 +411,24 @@ export class IdentityRepository {
    * (0 = không có / của người khác -> 404). Thu hồi cả family vì dòng đã xoay vòng vẫn mang access token còn hạn.
    */
   async revokeOwnFamily(userId: string, sessionId: string, reason: string, at: Date): Promise<number> {
-    const s = await this.db.authSession.findFirst({ where: { id: sessionId, userId }, select: { familyId: true } });
-    if (!s) return 0;
-    return this.revokeFamily(s.familyId, reason, at);
+    return this.atomically(async (db) => {
+      const idn = new IdentityRepository(db);
+      await idn.lockUserForRevocation(userId);
+      const s = await db.authSession.findFirst({ where: { id: sessionId, userId }, select: { familyId: true } });
+      return s ? idn.revokeFamily(s.familyId, reason, at) : 0;
+    });
   }
 
   /** Thu hồi mọi session của user, trừ `exceptId` (đổi mật khẩu giữ phiên hiện tại). */
   async revokeUserSessions(userId: string, reason: string, at: Date, exceptId?: string): Promise<number> {
-    const r = await this.db.authSession.updateMany({
-      where: { userId, revokedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) },
-      data: { revokedAt: at, revokeReason: reason },
+    return this.atomically(async (db) => {
+      await new IdentityRepository(db).lockUserForRevocation(userId);
+      const r = await db.authSession.updateMany({
+        where: { userId, revokedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) },
+        data: { revokedAt: at, revokeReason: reason },
+      });
+      return r.count;
     });
-    return r.count;
   }
 
   /**

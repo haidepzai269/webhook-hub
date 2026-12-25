@@ -259,9 +259,10 @@ export class AuthService {
     let reusedBy: string | null = null; // R-3: family bị thu hồi -> ngắt socket của user SAU commit
     const outcome: Outcome = await this.store.$transaction(async (tx) => {
       const idn = this.store.identity(tx);
-      // ADR-289: khoá user TRƯỚC khoá phiên. Nếu đang thăng cấp admin thì chờ, rồi đọc thấy phiên đã bị thu hồi.
+      // ADR-289: khoá user TRƯỚC khoá phiên. Nếu đang thu hồi phiên thì chờ, rồi đọc thấy phiên đã bị thu hồi.
+      // ADR-0298: khoá mức thu hồi vì nhánh dùng lại token bên dưới thu hồi cả family.
       const owner = await idn.findSessionUserId(sha256Hex(refreshToken));
-      if (owner) await idn.lockUserForSession(owner.userId);
+      if (owner) await idn.lockUserForRevocation(owner.userId);
       const row = await idn.lockSessionByTokenHash(sha256Hex(refreshToken));
       if (!row) return { kind: 'error', status: HttpStatus.UNAUTHORIZED, error: 'session_expired' };
       if (!verifyCsrfToken(this.cfg.csrfSecret, row.id, csrfCookie, csrfHeader)) return { kind: 'error', status: HttpStatus.FORBIDDEN, error: 'csrf_failed' };
