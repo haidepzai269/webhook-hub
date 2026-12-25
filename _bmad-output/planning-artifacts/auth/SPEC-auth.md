@@ -259,6 +259,8 @@ model AuthAudit {                       // sự kiện cấp user, không thuộ
 | Bị xoá khỏi project | không thu hồi session; request tiếp theo vào project đó → 404 (§5.6) |
 | Operator khoá user (tuỳ chọn) | mọi session |
 
+**Thứ tự khoá (ADR-0298):** mọi thao tác thu hồi session, và `POST /auth/refresh`, khoá dòng `users` (`FOR NO KEY UPDATE`) TRƯỚC khi đụng `auth_sessions`; chỗ tạo session khoá `FOR SHARE` (ADR-289). Nhờ vậy lượt refresh đang dở không lọt qua lệnh thu hồi.
+
 Dọn dẹp: `CleanupJob` sẵn có của hub-worker xoá `auth_sessions` hết hạn quá 30 ngày và `email_tokens` hết hạn quá 7 ngày. **Mở rộng job sẵn có**, không tạo job mới (DINH-CHINH §2 dòng 7).
 
 ### 5.4 CSRF, cookie, header
