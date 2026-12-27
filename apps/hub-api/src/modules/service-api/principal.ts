@@ -22,8 +22,15 @@ export interface UserPrincipal {
   name: string;
   isOperator: boolean;
   emailVerified: boolean;
+  /** Có = xác thực bằng token cá nhân, không phải cookie. */
+  token?: { id: string; access: 'read' | 'full' };
   tenantId?: string;
   scopes?: string[];
+}
+
+/** Người gọi bằng token cá nhân `whp_` (ADR-302): không phiên (`sessionId` rỗng), không bao giờ là operator. */
+export interface TokenPrincipal extends UserPrincipal {
+  token: { id: string; access: 'read' | 'full' };
 }
 
 export type Principal = KeyPrincipal | UserPrincipal;

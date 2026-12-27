@@ -8,8 +8,8 @@ import { hubError } from '../errors/hub-error';
 import { NoProjectScope } from '../service-api/require-scope.decorator';
 import { RequestWithPrincipal, UserPrincipal } from '../service-api/principal';
 import { authError } from '../auth/auth-errors';
+import { PERSONAL_TOKEN_PREFIX } from '../auth/personal-token';
 
-export const PERSONAL_TOKEN_PREFIX = 'whp_';
 /** Trần số token CÒN SỐNG (chưa thu hồi, chưa hết hạn) của một người. */
 export const MAX_LIVE_PERSONAL_TOKENS = 20;
 /** Số ký tự đầu lưu để người dùng nhận ra token (`whp_` + 8). */

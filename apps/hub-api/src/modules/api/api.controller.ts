@@ -40,6 +40,7 @@ import { inspectSourceRows } from '../service-api/source-inspect';
 import { consoleDestination } from './destination-view';
 import { badParam, parseEnumParam, parseTextParam, parseTimeRange, parseUuidParam } from './list-params';
 import { AuditListQuery, DeliveryListQuery, listAuditPage, listDeliveryPage } from './console-lists';
+import { AllowPersonalToken } from '../auth/personal-token';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -147,6 +148,7 @@ export class ApiController {
 
   // --- Overview ---
   @Get('overview')
+  @AllowPersonalToken('read')
   @RequireScope('read:project')
   async getOverview(@CurrentTenant() tenantId: string) {
     const repo = this.prisma.forTenant(tenantId);
@@ -183,6 +185,7 @@ export class ApiController {
   // --- Sources ---
   // Không trả `secrets` (ciphertext) ra trình duyệt — dashboard chỉ cần biết có bao nhiêu version.
   @Get('sources')
+  @AllowPersonalToken('read')
   @RequireScope('read:project')
   async listSources(@CurrentTenant() tenantId: string) {
     const repo = this.prisma.forTenant(tenantId);
@@ -194,6 +197,7 @@ export class ApiController {
   }
 
   @Post('sources')
+  @AllowPersonalToken('write')
   @RequireScope('manage:sources')
   async createSource(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Body() body: any, @Req() req?: RequestWithPrincipal) {
     const masterKey = getMasterKey();
@@ -238,6 +242,7 @@ export class ApiController {
    * và lý do, không giá trị. Repo scope theo project (BB-5, RLS). UI gọi lại mỗi 2s.
    */
   @Get('sources/:id/inspect')
+  @AllowPersonalToken('read')
   @RequireScope('read:project')
   async inspectSource(@CurrentTenant() tenantId: string, @Param('id') id: string, @Query('since') since?: string) {
     return inspectSourceRows(this.prisma.forTenant(tenantId), id, since);
@@ -271,6 +276,7 @@ export class ApiController {
 
   // --- Destinations ---
   @Get('destinations')
+  @AllowPersonalToken('read')
   @RequireScope('read:project')
   async listDestinations(@CurrentTenant() tenantId: string) {
     const repo = this.prisma.forTenant(tenantId);
@@ -361,6 +367,7 @@ export class ApiController {
    * DB cũng chặn (FK RESTRICT); 409 ở đây chỉ để nói rõ lý do + con số.
    */
   @Delete('destinations/:id')
+  @AllowPersonalToken('write')
   @RequireScope('manage:endpoints')
   async deleteDestination(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Query('reason') reason?: string) {
     assertUuid(id, 'Destination');
@@ -398,6 +405,7 @@ export class ApiController {
 
   // --- Subscriptions ---
   @Get('subscriptions')
+  @AllowPersonalToken('read')
   @RequireScope('read:project')
   async listSubscriptions(@CurrentTenant() tenantId: string) {
     const repo = this.prisma.forTenant(tenantId);
@@ -406,6 +414,7 @@ export class ApiController {
   }
 
   @Post('subscriptions')
+  @AllowPersonalToken('write')
   @RequireScope('manage:endpoints')
   async createSubscription(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Body() body: any) {
     if (typeof body?.destinationId !== 'string' || !UUID_RE.test(body.destinationId)) throw new NotFoundException('Destination không tồn tại');
@@ -456,6 +465,7 @@ export class ApiController {
   }
 
   @Patch('subscriptions/:id')
+  @AllowPersonalToken('write')
   @RequireScope('manage:endpoints')
   async updateSubscription(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Body() body: any) {
     assertUuid(id, 'Subscription');
@@ -492,6 +502,7 @@ export class ApiController {
    * kéo theo toàn bộ delivery/attempt (kể cả DEAD) và audit trỏ vào hư không. Muốn ngừng gửi: tắt.
    */
   @Delete('subscriptions/:id')
+  @AllowPersonalToken('write')
   @RequireScope('manage:endpoints')
   async deleteSubscription(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Query('reason') reason?: string) {
     assertUuid(id, 'Subscription');
@@ -533,6 +544,7 @@ export class ApiController {
    * Source đã lưu trữ / không thuộc project → 404. Không hoàn tác qua API (ADR-161).
    */
   @Post('sources/:id/archive')
+  @AllowPersonalToken('write')
   @RequireScope('manage:sources')
   async archiveSource(
     @CurrentTenant() tenantId: string,
@@ -581,6 +593,7 @@ export class ApiController {
    * (FK RESTRICT, ADR-054) — vì thế đây là lưu trữ, không phải DELETE.
    */
   @Post('destinations/:id/archive')
+  @AllowPersonalToken('write')
   @RequireScope('manage:endpoints')
   async archiveDestination(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Body() body: any) {
     assertUuid(id, 'Destination');
@@ -606,6 +619,7 @@ export class ApiController {
 
   /** Lưu trữ subscription: không bao giờ khớp sự kiện mới; deliveries lịch sử giữ nguyên. */
   @Post('subscriptions/:id/archive')
+  @AllowPersonalToken('write')
   @RequireScope('manage:endpoints')
   async archiveSubscription(@CurrentTenant() tenantId: string, @CurrentUser() actor: string, @Param('id') id: string, @Body() body: any) {
     assertUuid(id, 'Subscription');
@@ -634,6 +648,7 @@ export class ApiController {
    * cũ gửi id) được hiểu như `before` để không vỡ.
    */
   @Get('events')
+  @AllowPersonalToken('read')
   @RequireScope('read:project')
   async listEvents(
     @CurrentTenant() tenantId: string,
@@ -652,6 +667,7 @@ export class ApiController {
   }
 
   @Get('events/:id')
+  @AllowPersonalToken('read')
   @RequireScope('read:project')
   async getEventDetail(@CurrentTenant() tenantId: string, @Param('id') id: string) {
     const repo = this.prisma.forTenant(tenantId);
@@ -672,6 +688,7 @@ export class ApiController {
    * Lọc: `status`, `destination` (uuid), `code` (404 | 5xx | none — HTTP lần thử cuối), `from`/`to` (ISO).
    */
   @Get('deliveries')
+  @AllowPersonalToken('read')
   @RequireScope('read:project')
   async listDeliveries(@CurrentTenant() tenantId: string, @Query() q: DeliveryListQuery) {
     return listDeliveryPage(this.prisma.forTenant(tenantId), q ?? {}, 'deliveries');
@@ -679,6 +696,7 @@ export class ApiController {
 
   /** DLQ (DEAD chưa bị replay, ADR-031) — như trên; lọc `destination`, `errorKind`, `from`/`to` (tuổi). */
   @Get('dlq')
+  @AllowPersonalToken('read')
   @RequireScope('read:project')
   async listDlq(@CurrentTenant() tenantId: string, @Query() q: DeliveryListQuery) {
     return listDeliveryPage(this.prisma.forTenant(tenantId), q ?? {}, 'dlq');
@@ -708,6 +726,7 @@ export class ApiController {
 
   // --- Replay Delivery (§5.3 Replay: attempt_generation + 1) ---
   @Post('deliveries/:id/replay')
+  @AllowPersonalToken('write')
   @RequireScope('replay:deliveries')
   async replayDelivery(
     @CurrentTenant() tenantId: string,

@@ -96,6 +96,21 @@ export const ERROR_CATALOG = {
     params: ['limit'],
     fix: (p) => `You can have at most ${Number.isInteger(p.limit) ? p.limit : 'the allowed number of'} active tokens. Revoke a token you no longer use, then create a new one.`,
   },
+  invalid_token: {
+    status: 401,
+    message: 'The personal access token is missing, invalid, expired or revoked.',
+    fix: () => 'Create a new token in the console and send it as "Authorization: Bearer whp_…".',
+  },
+  token_not_allowed: {
+    status: 403,
+    message: 'Personal access tokens cannot perform this operation.',
+    fix: () => 'Do this in the console while signed in.',
+  },
+  token_read_only: {
+    status: 403,
+    message: 'This personal access token is read-only.',
+    fix: () => 'Use a token with full access, created in the console.',
+  },
   // ---- không tìm thấy (MỘT câu cho "không tồn tại" lẫn "của project khác" — chống dò) ----
   not_found: {
     status: 404,

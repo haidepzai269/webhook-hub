@@ -1,0 +1,7 @@
+# ADR-302 — Xác thực bằng token cá nhân: đóng mặc định theo route, cùng luật phân quyền với console (2026-12-27)
+
+**Vấn đề:** `Bearer whp_…` phải dùng chung cho console API và `/mcp` (story 4), không vượt vai trò, không dùng quyền operator, mọi thao tác ghi truy được tới token, và không sinh bộ luật quyền thứ hai (SPEC-mcp-agent CAP-2/CAP-7).
+
+**Chọn:** Một đơn vị `apps/hub-api/src/modules/auth/personal-token.ts` (xác thực → `TokenPrincipal`, chặn ghi của token đọc, ngữ cảnh audit). `SessionGuard` rẽ sang đường token khi header là `Bearer whp_` (bỏ qua cookie/CSRF) và CHỈ cho route mang `@AllowPersonalToken('read'|'write')` — danh sách được test quét metadata khoá lại. Quyền vẫn là `resolveProjectScope`/`ROLE_SCOPES`; token `read` = scope vai trò ∩ `READ_SCOPES` (thêm lớp chặn theo `write` cho route không có project); `isOperator` luôn `false`. `createAuditLog` gắn `metadata.tokenId` qua `AsyncLocalStorage` nên handler mới không quên được. So băm: tra sha256 theo unique index rồi `timingSafeEqual`. `last_used_at` ghi ≤ 1 lần/phút (so với giá trị đã đọc), 0 lệnh Redis. Đổi/đặt lại mật khẩu thu hồi mọi token ngay trong `updatePassword`; logout-all không.
+
+**Đánh đổi:** Mỗi request token là một truy vấn DB (không cache, để thu hồi có hiệu lực ngay); chưa có rate limit riêng cho token sai. Route mới muốn cho agent dùng phải tự đánh dấu và thêm vào bảng trong test. Thu hồi token do đổi mật khẩu không ghi dòng `token.revoked` từng token (đã có `password.changed`/`password.reset`).

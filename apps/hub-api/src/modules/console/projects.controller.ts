@@ -39,6 +39,7 @@ import { ProjectScopeGuard } from './project-scope.guard';
 import { OperatorGuard } from './operator.guard';
 import { NoProjectScope, RequireScope } from '../service-api/require-scope.decorator';
 import { RequestWithPrincipal, UserPrincipal } from '../service-api/principal';
+import { AllowPersonalToken } from '../auth/personal-token';
 
 const me = (req: RequestWithPrincipal) => req.principal as UserPrincipal;
 
@@ -132,6 +133,7 @@ export class ProjectsController {
    * (người thường) hoặc của operator (cùng phạm vi danh sách). 0 lệnh Redis. Project không có dòng số liệu -> `stats: null`.
    */
   @Get()
+  @AllowPersonalToken('read')
   @NoProjectScope('liệt kê project CỦA CHÍNH người gọi — lọc theo membership ngay trong handler')
   async list(@Req() req: RequestWithPrincipal, @Query('include') include?: string) {
     if (include !== undefined && include !== 'stats') invalid('include', "include chỉ nhận 'stats'");
@@ -243,6 +245,7 @@ export class ProjectsController {
 
   /** Người tạo thành owner (membership) trong CÙNG transaction. `live` cần email đã xác minh (§5.6). */
   @Post()
+  @AllowPersonalToken('write')
   @NoProjectScope('tạo project MỚI — người tạo thành owner; chưa thuộc project nào để kiểm scope')
   async create(@Req() req: RequestWithPrincipal, @CurrentUser() actor: string, @Body() body: any) {
     const slug = typeof body?.slug === 'string' ? body.slug.trim() : '';

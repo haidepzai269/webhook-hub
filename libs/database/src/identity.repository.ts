@@ -440,6 +440,32 @@ export class IdentityRepository {
     return this.db.personalAccessToken.findFirst({ where: { id, userId }, select: PERSONAL_TOKEN_VIEW });
   }
 
+  /** Xác thực Bearer: tra theo sha256 (unique index) kèm chủ token. */
+  findPersonalTokenByHash(tokenHash: string) {
+    return this.db.personalAccessToken.findUnique({
+      where: { tokenHash },
+      select: {
+        id: true,
+        tokenHash: true,
+        access: true,
+        expiresAt: true,
+        revokedAt: true,
+        lastUsedAt: true,
+        user: { select: { id: true, email: true, name: true, emailVerifiedAt: true } },
+      },
+    });
+  }
+
+  /** Điều kiện `staleBefore` để request song song không ghi chồng. */
+  async touchPersonalTokenLastUsed(id: string, at: Date, staleBefore: Date): Promise<void> {
+    await this.db.personalAccessToken.updateMany({ where: { id, OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: staleBefore } }] }, data: { lastUsedAt: at } });
+  }
+
+  async revokeUserPersonalTokens(userId: string, at: Date): Promise<number> {
+    const r = await this.db.personalAccessToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: at } });
+    return r.count;
+  }
+
   // ---------------------------------------------------------------- mật khẩu + xác minh (SPEC-auth §5.2, AU2)
 
   /**
@@ -452,7 +478,7 @@ export class IdentityRepository {
     await this.db.emailToken.updateMany({ where: { invitedBy: userId, purpose: 'invite', usedAt: null }, data: { usedAt: at } });
     await this.db.emailToken.updateMany({ where: { email, purpose: { in: ['verify_email', 'reset_password'] }, usedAt: null }, data: { usedAt: at } });
     await this.revokeUserSessions(userId, reason, at);
-    await this.db.personalAccessToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: at } });
+    await this.revokeUserPersonalTokens(userId, at);
     const mine = await this.db.projectMember.findMany({ where: { userId }, select: { tenantId: true } });
     const sole: string[] = [];
     for (const { tenantId } of mine) if ((await this.db.projectMember.count({ where: { tenantId } })) === 1) sole.push(tenantId);
@@ -464,8 +490,12 @@ export class IdentityRepository {
   }
 
   /** `passwordHash = null`: bỏ mật khẩu đang chờ của người đăng ký trước (nhận tài khoản bằng Google, ADR-127). */
-  updatePassword(userId: string, passwordHash: string | null, at: Date) {
-    return this.db.user.update({ where: { id: userId }, data: { passwordHash, passwordChangedAt: at } });
+  async updatePassword(userId: string, passwordHash: string | null, at: Date) {
+    // Ghi dòng user TRƯỚC (khoá): request đang tạo token (FOR SHARE) xong hẳn hoặc phải chờ, rồi mới thu hồi.
+    const user = await this.db.user.update({ where: { id: userId }, data: { passwordHash, passwordChangedAt: at } });
+    // Đổi/đặt lại mật khẩu thu hồi MỌI token cá nhân (SPEC-mcp-agent, ADR-302). CHỈ gọi trong transaction.
+    await this.revokeUserPersonalTokens(userId, at);
+    return user;
   }
 
   // ---------------------------------------------------------------- token trong mail (SPEC-auth §5.9, AU2)

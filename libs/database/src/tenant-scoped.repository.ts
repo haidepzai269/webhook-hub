@@ -1,6 +1,7 @@
 import { BUCKET_MAX_AGE_DAYS, DEFAULT_STORAGE_POLICIES, eventTypeCandidates, levelFor, parseStorageLevel } from '@hub/common';
 import { PrismaClient, Destination, Delivery, Prisma, CircuitState, Source, SourceSecret } from '@prisma/client';
 import { IN_FLIGHT_DELIVERY_STATUSES } from './constants';
+import { tokenAuditContext } from './token-audit-context';
 
 /** `('PENDING', 'DELIVERING', 'RETRYING')` — dựng từ hằng `IN_FLIGHT_DELIVERY_STATUSES` (không có đầu vào người dùng). */
 export const IN_FLIGHT_DELIVERY_STATUS_SQL = Prisma.raw(`(${IN_FLIGHT_DELIVERY_STATUSES.map((s) => `'${s}'`).join(', ')})`);
@@ -1125,6 +1126,9 @@ export class TenantScopedRepository {
   // --- Audit log (S2-3) ---
   /** Gọi bằng repo dựng trên `tx` để audit nằm CÙNG transaction với hành động. */
   async createAuditLog(input: AuditLogInput) {
+    // CAP-7: thao tác qua token cá nhân -> dòng audit nào cũng mang id token.
+    const tokenId = tokenAuditContext.getStore()?.tokenId;
+    const metadata = tokenId ? { ...((input.metadata as object | null | undefined) ?? {}), tokenId } : input.metadata;
     return this.prisma.auditLog.create({
       data: {
         tenantId: this.tenantId,
@@ -1133,7 +1137,7 @@ export class TenantScopedRepository {
         entityId: input.entityId,
         actor: input.actor || 'system',
         reason: input.reason ?? null,
-        metadata: (input.metadata ?? undefined) as Prisma.InputJsonValue | undefined,
+        metadata: (metadata ?? undefined) as Prisma.InputJsonValue | undefined,
       },
     });
   }

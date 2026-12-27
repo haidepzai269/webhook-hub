@@ -151,6 +151,29 @@ curl -si -X POST $API/api/v1/projects -b cookies.txt -H "x-csrf-token: $CSRF" -d
 curl -si -X DELETE $API/api/v1/me/tokens/$TOKEN_ID -b cookies.txt -H "x-csrf-token: $CSRF"
 ```
 
+## invalid_token
+
+**401 (console, token cá nhân).** `Authorization: Bearer whp_…` sai, hết hạn hoặc đã thu hồi (đổi/đặt lại mật khẩu cũng thu hồi).
+**Sửa:** tạo token mới trong console.
+```bash
+curl -si $API/api/v1/projects -H "Authorization: Bearer $TOKEN"
+```
+
+## token_not_allowed
+
+**403.** Thao tác không mở cho token cá nhân (tạo/thu hồi token hay API key, mật khẩu, thành viên, route người vận hành…).
+**Sửa:** làm trong console khi đã đăng nhập.
+```bash
+curl -si $API/api/v1/me/tokens -b cookies.txt
+```
+
+## token_read_only
+
+**403.** Token mức "chỉ đọc" gọi thao tác ghi. **Sửa:** dùng token toàn quyền.
+```bash
+curl -si -X POST "$API/api/v1/deliveries/$ID/replay?projectId=$PROJECT" -H "Authorization: Bearer $FULL_TOKEN"
+```
+
 ## not_found
 
 **404.** Tài nguyên không tồn tại **hoặc thuộc project khác** — hai trường hợp trả **cùng một body** (chỉ khác `requestId`)
