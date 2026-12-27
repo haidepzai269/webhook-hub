@@ -15,5 +15,9 @@ Mỗi công cụ tương ứng một thao tác console sẵn có, giữ nguyên 
 | `create_source` | 6 | có | `POST sources` | `manage:sources` |
 | `create_endpoint` | 6 | có | `POST endpoints` | `manage:endpoints` |
 | `create_subscription`, `set_subscription_active` | 6 | có | `POST subscriptions`, `PATCH subscriptions/:id` | `manage:endpoints` |
+| `send_test_event` | 8 | có | chưa có ở console; cùng đường `POST /v1/p/:project/events` | `publish:events` |
+| `delete_subscription`, `delete_destination` | 9 | có | `DELETE subscriptions/:id`, `destinations/:id` | `manage:endpoints` |
+| `archive_source` | 9 | có, không hoàn tác | `POST sources/:id/archive` | `manage:sources` |
+| `archive_destination`, `archive_subscription` | 9 | có, không hoàn tác | `POST destinations/:id/archive`, `subscriptions/:id/archive` | `manage:endpoints` |
 
 Token chỉ đọc chỉ gọi được dòng có "Ghi? = không".

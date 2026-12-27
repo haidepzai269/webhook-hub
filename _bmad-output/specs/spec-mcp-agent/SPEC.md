@@ -32,8 +32,14 @@ Cơ hội kèm hạn chót. Developer dùng hub muốn giao cho agent việc n�
   - **intent:** Agent gửi lại một lần giao lỗi.
   - **success:** Sau khi đích được sửa, replay qua MCP tạo lần giao mới thành công, như nút Replay ở console.
 - **CAP-6**
-  - **intent:** Agent tự dựng đường đi của webhook: project, source, endpoint, subscription, và bật hoặc tắt subscription.
-  - **success:** Từ tài khoản chưa có project đó, agent dựng xong và một webhook gửi vào source tới được đích, không thao tác tay trong console.
+  - **intent:** Agent tự dựng đường đi của webhook: project, source, endpoint, subscription, và bật hoặc tắt subscription; nhận secret ký mà hub sinh.
+  - **success:** Từ tài khoản chưa có project đó, agent dựng xong và một webhook gửi vào source tới được đích, không thao tác tay trong console; secret ký được trả về một lần lúc tạo.
+- **CAP-8**
+  - **intent:** Agent gửi một sự kiện thử để kiểm đường đi vừa dựng.
+  - **success:** Sự kiện gửi qua MCP đi cùng đường với `POST /v1/p/:project/events` và tới đích đã đăng ký.
+- **CAP-9**
+  - **intent:** Agent xoá hoặc lưu trữ source, đích và subscription như người làm ở console.
+  - **success:** Mục đã xoá hoặc lưu trữ biến khỏi danh sách; subscription còn lịch sử giao bị từ chối xoá như ở console.
 - **CAP-7**
   - **intent:** Chủ project biết thao tác nào do agent làm.
   - **success:** Mỗi thao tác ghi qua token có dòng audit ghi người dùng và token đã dùng.
@@ -43,13 +49,14 @@ Cơ hội kèm hạn chót. Developer dùng hub muốn giao cho agent việc n�
 - Công cụ MCP đi qua cùng luật phân quyền với console (`resolveProjectScope`, `ROLE_SCOPES`), không có bộ luật thứ hai; mọi truy vấn theo tenant đi qua `TenantScopedRepository` (BB-5).
 - Các trần và kiểm tra của console áp dụng y nguyên, gồm trần số project và yêu cầu xác minh email.
 - Hub chỉ lưu bản băm của token; token không xuất hiện trong log hay audit.
+- Secret ký chỉ trả cho token toàn quyền, không vào log hay audit.
 - Không thêm lệnh Redis nào.
-- Giao hai đợt: đợt 1 là CAP-1..5 và CAP-7, đợt 2 là CAP-6. Không merge vào `master` từ 2026-12-30.
+- Giao hai đợt: đợt 1 là CAP-1..5 và CAP-7, đợt 2 là CAP-6, CAP-8, CAP-9.
 
 ## Non-goals
 
 - Token không tạo token hay API key, không đổi mật khẩu, không quản lý thành viên, không dùng quyền operator.
-- Không công cụ xoá hoặc lưu trữ.
+- Không xoá project; không thao tác xoá nào console không có.
 - Không nối provider cần khoá bí mật (PayOS) qua MCP.
 - Không OAuth cho MCP, không gói npm chạy stdio.
 - Agent không phải bên nhận webhook (không có công cụ chờ sự kiện).
@@ -61,10 +68,3 @@ Cơ hội kèm hạn chót. Developer dùng hub muốn giao cho agent việc n�
 ## Assumptions
 
 - MCP dùng Streamable HTTP, đặt trong `hub-api` tại `/mcp`.
-- "Toàn quyền như người" vẫn loại các việc nêu ở Non-goals, để token lộ không chiếm được tài khoản.
-- Bản đầu không cần xoá.
-
-## Open Questions
-
-- Đợt 2 có cần công cụ gửi sự kiện thử không? Console hiện không publish được, chỉ API key mới publish.
-- Secret ký mà hub sinh cho endpoint hoặc source mới có trả về cho agent không, hay chỉ xem ở console?
