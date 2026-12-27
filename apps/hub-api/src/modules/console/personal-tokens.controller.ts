@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, Header, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Header, HttpStatus, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { IdentityRepository, PersonalTokenAccessCode, PersonalTokenRow, PrismaService } from '@hub/database';
 import { SessionGuard } from '../auth/session.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -6,7 +6,8 @@ import { newOpaqueToken, sha256Hex } from '../auth/tokens';
 import { clientIp } from '../auth/client-ip';
 import { hubError } from '../errors/hub-error';
 import { NoProjectScope } from '../service-api/require-scope.decorator';
-import { RequestWithPrincipal } from '../service-api/principal';
+import { RequestWithPrincipal, UserPrincipal } from '../service-api/principal';
+import { authError } from '../auth/auth-errors';
 
 export const PERSONAL_TOKEN_PREFIX = 'whp_';
 /** Trần số token CÒN SỐNG (chưa thu hồi, chưa hết hạn) của một người. */
@@ -27,6 +28,8 @@ export function parseCreateToken(body: unknown): CreateTokenInput {
   const name = typeof b.name === 'string' ? b.name.trim() : '';
   if (!name || name.length > 100) throw new BadRequestException('name phải là chuỗi 1–100 ký tự');
   if (b.access !== 'read' && b.access !== 'full') throw new BadRequestException('access phải là "read" hoặc "full"');
+  // Postgres từ chối NUL; surrogate lẻ không mã hoá được UTF-8 — cả hai từng thành 500.
+  if (name.includes('\u0000') || /\p{Surrogate}/u.test(name)) throw new BadRequestException('name chứa ký tự không hợp lệ (NUL hoặc surrogate lẻ)');
   // Thiếu trường KHÔNG được hiểu ngầm là vĩnh viễn: phải gửi null tường minh.
   if (b.expiresInDays !== 30 && b.expiresInDays !== 90 && b.expiresInDays !== null) {
     throw new BadRequestException('expiresInDays phải là 30, 90 hoặc null (vĩnh viễn)');
@@ -70,6 +73,11 @@ export class PersonalTokensController {
     const now = new Date();
     const row = await this.prisma.$transaction(async (tx) => {
       const idn = new IdentityRepository(tx);
+      // Request đã qua SessionGuard có thể đang đua với lệnh thu hồi: khoá dòng user rồi KIỂM LẠI phiên trong transaction.
+      await idn.lockUserForShare(userId);
+      if (!(await idn.findLiveSessionWithUser((req.principal as UserPrincipal).sessionId, new Date()))) {
+        throw authError(HttpStatus.UNAUTHORIZED, 'session_expired');
+      }
       if ((await idn.lockAndCountLivePersonalTokens(userId, now)) >= MAX_LIVE_PERSONAL_TOKENS) {
         throw hubError('token_limit', { limit: MAX_LIVE_PERSONAL_TOKENS }, `Mỗi người chỉ có tối đa ${MAX_LIVE_PERSONAL_TOKENS} token còn hiệu lực`);
       }

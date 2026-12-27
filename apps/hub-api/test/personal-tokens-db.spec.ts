@@ -183,6 +183,37 @@ describeDb('Token cá nhân /api/v1/me/tokens (Postgres)', () => {
     expect((await owner.personalAccessToken.findUniqueOrThrow({ where: { id: t.id } })).revokedAt).not.toBeNull();
   });
 
+  it('[A1] đua "nhận lại tài khoản" vs tạo token: request đã qua SessionGuard KHÔNG chèn được token sau lệnh thu hồi', async () => {
+    const fay = await actor('fay');
+    let release!: () => void;
+    let claimed!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const revokedNotCommitted = new Promise<void>((r) => (claimed = r));
+    const claim = svc.$transaction(
+      async (tx) => {
+        await new IdentityRepository(tx).resetClaimedAccount(fay.userId, `pat-fay-${run}@test.vn`, 'Chủ hộp thư', 'password_reset', new Date());
+        claimed();
+        await gate; // đã thu hồi nhưng CHƯA COMMIT: SessionGuard vẫn thấy phiên còn sống
+      },
+      { timeout: 20_000 },
+    );
+    await revokedNotCommitted;
+    const pending = create(fay, { expiresInDays: null });
+    await new Promise((r) => setTimeout(r, 700));
+    release();
+    const [r] = await Promise.all([pending, claim]);
+    expect(r.status).toBe(401);
+    expect(await owner.personalAccessToken.count({ where: { userId: fay.userId, revokedAt: null } })).toBe(0);
+  });
+
+  it('[A2] name chứa NUL hoặc surrogate lẻ -> 400, không phải 500', async () => {
+    for (const name of ['a\u0000b', 'x\ud800', '\udc00y']) {
+      const r = await create(alice, { name });
+      expect([JSON.stringify(name), r.status, r.body.error]).toEqual([JSON.stringify(name), 400, 'bad_request']);
+    }
+    expect((await create(alice, { name: 'emoji 🚀' })).status).toBe(201); // cặp surrogate đủ thì hợp lệ
+  });
+
   it('bảng danh tính: hub_app đọc/ghi được, KHÔNG bật RLS', async () => {
     const [t] = await owner.$queryRaw<{ rls: boolean; priv: boolean }[]>`
       SELECT c.relrowsecurity AS rls,

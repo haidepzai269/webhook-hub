@@ -397,6 +397,14 @@ export class IdentityRepository {
   // ---------------------------------------------------------------- token cá nhân (SPEC-mcp-agent CAP-1)
 
   /**
+   * CHỈ gọi trong transaction: khoá chia sẻ dòng user. Xung đột với mọi lệnh ghi dòng đó (đổi/đặt lại mật khẩu, "nhận lại
+   * tài khoản") -> chờ tới khi họ COMMIT, câu lệnh SAU đó đọc được trạng thái đã thu hồi.
+   */
+  async lockUserForShare(userId: string): Promise<void> {
+    await this.db.$queryRaw`SELECT id FROM "hub"."users" WHERE id = ${userId}::uuid FOR SHARE`;
+  }
+
+  /**
    * CHỈ gọi trong transaction: khoá theo user (advisory xact lock) rồi đếm token còn sống (chưa thu hồi, chưa hết
    * hạn) — hai request tạo song song không vượt trần.
    */
