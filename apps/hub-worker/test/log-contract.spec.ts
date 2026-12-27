@@ -131,6 +131,17 @@ describe('NormalizeConsumer — normalize.done (LOGGING.md §3, §10)', () => {
     expect(tp).toMatchObject({ traceId: TRACE, spanId: obj.span_id });
   });
 
+  it('x-outbox-idle-ms: lag do relay cố ý ngủ không thành slow.relay_lag, stage_ms.outbox_lag vẫn số thật; thiếu header thì ngưỡng như cũ', async () => {
+    const idle = build();
+    await idle.consumer.handleMessage(msg({ traceparent: TP, 'x-outbox-age-ms': 5100, 'x-outbox-idle-ms': 4500 }), buildChannel());
+    const [{ obj }] = idle.linesOf('normalize.done');
+    expect(obj.cause).toBeUndefined();
+    expect(obj.stage_ms.outbox_lag).toBe(5100);
+    const busy = build();
+    await busy.consumer.handleMessage(msg({ traceparent: TP, 'x-outbox-age-ms': 5100 }), buildChannel());
+    expect(busy.linesOf('normalize.done')[0].obj.cause).toBe('slow.relay_lag');
+  });
+
   it('message không có ngữ cảnh (cũ / replay thủ công): không lỗi, trace mới + trace_origin orphan; correlationId UUID -> suy trace_id', async () => {
     const t = build();
     await t.consumer.handleMessage(msg(), buildChannel());
@@ -310,15 +321,16 @@ describe('DeliveryConsumer — delivery.attempt (LOGGING.md §3, §10)', () => {
     expect(t.linesOf('delivery.attempt')[0]).toMatchObject({ level: 'warn', obj: { outcome: 'ok', cause: 'slow.destination', blame: 'dich' } });
   });
 
-  it('retry giữ trace: bản republish mang traceparent CÙNG trace_id, x-due-at ≈ now + TTL tầng, bỏ x-outbox-age-ms; body vẫn 7 khoá', async () => {
+  it('retry giữ trace: bản republish mang traceparent CÙNG trace_id, x-due-at ≈ now + TTL tầng, bỏ x-outbox-age-ms/idle-ms; body vẫn 7 khoá', async () => {
     const t = setup(fail({ status: 502 }));
     const before = Date.now();
-    await t.consumer.handleMessage(amqp(buildSlimMsg(), { 'x-outbox-age-ms': 77 }), t.channel);
+    await t.consumer.handleMessage(amqp(buildSlimMsg(), { 'x-outbox-age-ms': 77, 'x-outbox-idle-ms': 50 }), t.channel);
     const [queue, buf, opts] = t.channel.sendToQueue.mock.calls[0];
     expect(queue).toMatch(/^q\.delivery\.retry\./);
     expect(parseTraceparent(opts.headers.traceparent)).toMatchObject({ traceId: TRACE });
     expect(opts.headers['x-due-at']).toBeGreaterThan(before);
     expect(opts.headers['x-outbox-age-ms']).toBeUndefined();
+    expect(opts.headers['x-outbox-idle-ms']).toBeUndefined();
     expect(Object.keys(JSON.parse(buf.toString())).sort()).toEqual(['attemptCount', 'attemptGeneration', 'correlationId', 'deliveryId', 'destinationId', 'rateLimitRps', 'tenantId']);
   });
 
