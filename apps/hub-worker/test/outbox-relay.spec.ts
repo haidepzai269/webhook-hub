@@ -203,6 +203,23 @@ describe('OutboxRelay — giãn nhịp khi rỗng', () => {
     relay.stop();
   });
 
+  it('header x-outbox-idle-ms = đúng phần lượt vừa rồi ngủ quá 500ms; không ngủ thêm thì không có header', async () => {
+    let rows: any[] = [];
+    const tx: any = { $queryRawUnsafe: jest.fn(async () => rows), $executeRaw: jest.fn() };
+    const relay = new OutboxRelay({ $transaction: async (fn: any) => fn(tx) } as any);
+    const sent: any[] = [];
+    relay.setChannel({ publish: (_e: string, _r: string, _b: Buffer, o: any, cb: () => void) => { sent.push(o.headers); cb(); } } as any);
+    const row = { id: 1n, topic: 'event.received', payload: {}, age_s: 1 };
+    relay.start();
+    await jest.advanceTimersByTimeAsync(1500); // lượt 500 rỗng, lượt 1500 rỗng -> nhịp kế 2000
+    rows = [row];
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(sent[0]['x-outbox-idle-ms']).toBe(1500);
+    await jest.advanceTimersByTimeAsync(500); // vừa publish -> nhịp 500, không ngủ thêm
+    expect(sent[1]).not.toHaveProperty('x-outbox-idle-ms');
+    relay.stop();
+  });
+
   it('hub_outbox_lag_seconds không tính phần chờ CỐ Ý khi rỗng', async () => {
     let rows: any[] = [];
     const tx: any = { $queryRawUnsafe: jest.fn(async () => rows), $executeRaw: jest.fn() };

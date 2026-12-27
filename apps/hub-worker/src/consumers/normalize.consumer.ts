@@ -44,6 +44,7 @@ interface NormalizeRun {
   queueWaitMs?: number;
   clockSkew: boolean;
   outboxLagMs?: number;
+  relayIdleMs?: number;
   stages: Partial<Record<Stage, number>>;
   payload?: Partial<OutboxPayload>;
 }
@@ -176,7 +177,7 @@ export class NormalizeConsumer {
     const hasQw = (typeof published === 'number' && published > 0) || (Number.isFinite(due) && due > 0);
     const qw = computeQueueWait({ nowMs: Date.now(), publishedTs: published, dueTs: Number.isFinite(due) ? due : undefined });
     const lag = Number(headers['x-outbox-age-ms']);
-    return { ctx, t0: performance.now(), queueWaitMs: hasQw ? qw.ms : undefined, clockSkew: qw.clockSkew, outboxLagMs: Number.isFinite(lag) && lag > 0 ? Math.round(lag) : undefined, stages: {}, payload };
+    return { ctx, t0: performance.now(), queueWaitMs: hasQw ? qw.ms : undefined, clockSkew: qw.clockSkew, outboxLagMs: Number.isFinite(lag) && lag > 0 ? Math.round(lag) : undefined, relayIdleMs: Number(headers['x-outbox-idle-ms']) || undefined, stages: {}, payload };
   }
 
   /**
@@ -186,6 +187,7 @@ export class NormalizeConsumer {
   private outHeaders(run: NormalizeRun, headers: Record<string, unknown> | undefined, ttlMs: number): Record<string, unknown> {
     const h: Record<string, unknown> = { ...(headers || {}), [TRACEPARENT_HEADER]: formatTraceparent(run.ctx.traceId, run.ctx.spanId), 'x-due-at': Date.now() + ttlMs };
     delete h['x-outbox-age-ms'];
+    delete h['x-outbox-idle-ms'];
     return h;
   }
 
@@ -215,6 +217,7 @@ export class NormalizeConsumer {
         cause: o.cause,
         err: o.err,
         totalMs: handlerMs + (run.queueWaitMs ?? 0) + (run.outboxLagMs ?? 0),
+        relayIdleMs: run.relayIdleMs,
         stageMs,
         extra: {
           ...(run.ctx.origin !== 'propagated' ? { trace_origin: run.ctx.origin } : {}),

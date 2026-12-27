@@ -52,13 +52,14 @@ export function relayFailureCause(err: unknown): 'fail.hub_broker' | 'fail.hub_d
  * body): body delivery giữ đúng các khoá của DeliveryMessage (S1-1). Message `event.received` giữ nguyên payload (normalize đọc
  * OutboxPayload). `x-outbox-age-ms` = tuổi dòng outbox lúc SELECT (đồng hồ PG, miễn nhiễm lệch giờ) — LOGGING.md §3.2.
  */
-export function wireOf(topic: string, payload: any, ageSeconds: number): { body: unknown; headers: Record<string, unknown> } {
+export function wireOf(topic: string, payload: any, ageSeconds: number, idleMs = 0): { body: unknown; headers: Record<string, unknown> } {
   const p = payload ?? {};
   const headers: Record<string, unknown> = { 'x-correlation-id': p.correlationId };
   if (typeof p.traceparent === 'string') headers[TRACEPARENT_HEADER] = p.traceparent;
   if (typeof p.replayOf === 'string') headers[REPLAY_OF_HEADER] = p.replayOf;
   const age = Number(ageSeconds);
   headers['x-outbox-age-ms'] = Number.isFinite(age) && age > 0 ? Math.round(age * 1000) : 0;
+  if (idleMs > 0) headers['x-outbox-idle-ms'] = idleMs; // ADR-299: phần vừa cố ý ngủ, consumer trừ khi so ngưỡng
   if (!topic.startsWith('delivery.')) return { body: p, headers };
   const { traceparent: _t, replayOf: _r, ingestedAt: _i, ...body } = p;
   return { body, headers };
@@ -74,7 +75,7 @@ export class OutboxRelay implements OnModuleInit, OnModuleDestroy {
   private readonly idleMaxMs = resolveOutboxIdleMaxMs();
   /** Khoảng chờ (chưa jitter) trước lượt kế: 500ms, gấp đôi sau mỗi lượt rỗng. */
   private delayMs = OUTBOX_BASE_POLL_MS;
-  /** Phần chờ CỐ Ý quá 500ms trước lượt đang chạy — không phải lag, trừ khỏi `hub_outbox_lag_seconds`. */
+  /** Phần chờ CỐ Ý quá 500ms trước lượt đang chạy — không phải lag: trừ khỏi `hub_outbox_lag_seconds`, gửi kèm header. */
   private idleExtraMs = 0;
 
   constructor(private readonly prisma: PrismaService) {}
@@ -182,7 +183,7 @@ export class OutboxRelay implements OnModuleInit, OnModuleDestroy {
         const publishedAt = Date.now();
         const confirms = rows.map((item) => {
           const { exchange, routingKey } = routeForTopic(item.topic);
-          const { body, headers } = wireOf(item.topic, item.payload, item.age_s);
+          const { body, headers } = wireOf(item.topic, item.payload, item.age_s, this.idleExtraMs);
           return new Promise<void>((resolve, reject) => {
             try {
               channel.publish(

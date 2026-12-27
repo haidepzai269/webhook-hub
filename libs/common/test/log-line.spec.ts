@@ -181,20 +181,21 @@ describe('env: ngưỡng + lấy mẫu + cold start (Admin chốt 2026-10-18)', 
   });
 });
 
-describe('slow.relay_lag — trừ phần chờ cố ý của relay khi outbox rỗng (OUTBOX_IDLE_MAX_MS)', () => {
-  const lag = (ms: number, env: Record<string, string>) =>
-    buildCanonical(base({ svc: 'hub-worker', msg: 'normalize.done', outcome: 'ok', totalMs: ms + 10, stageMs: { outbox_lag: ms } }), resolveSlowThresholds(env)).record.cause;
+describe('slow.relay_lag — chỉ trừ đúng phần relay vừa cố ý ngủ ở lượt đó (ADR-299)', () => {
+  const line = (lag: number, relayIdleMs?: number) =>
+    buildCanonical(base({ svc: 'hub-worker', msg: 'normalize.done', outcome: 'ok', totalMs: lag + 10, stageMs: { outbox_lag: lag }, relayIdleMs }), TH);
 
-  it('mặc định (trần 5000): lag 5100ms sau lúc rỗng không phải chậm; quá 7500ms mới chậm', () => {
-    expect(lag(5100, {})).toBeUndefined();
-    expect(lag(7600, {})).toBe('slow.relay_lag');
+  it('relay không ngủ thêm: ngưỡng y như cũ (3000ms)', () => {
+    expect(line(3100).record.cause).toBe('slow.relay_lag');
+    expect(line(3100, 0).record.cause).toBe('slow.relay_lag');
   });
 
-  it('SLOW_RELAY_LAG_MS đặt tường minh cũng được cộng phần chờ cố ý', () => {
-    expect(lag(5100, { SLOW_RELAY_LAG_MS: '3000' })).toBeUndefined();
+  it('vừa ngủ thêm 4500ms: 5100ms không phải chậm; vượt quá phần ngủ hơn ngưỡng mới chậm', () => {
+    expect(line(5100, 4500).record.cause).toBeUndefined();
+    expect(line(7600, 4500).record.cause).toBe('slow.relay_lag');
   });
 
-  it('OUTBOX_IDLE_MAX_MS=500: ngưỡng y như cũ', () => {
-    expect(lag(3100, { OUTBOX_IDLE_MAX_MS: '500' })).toBe('slow.relay_lag');
+  it('outbox_lag và total_ms trong log vẫn là số thật', () => {
+    expect(line(5100, 4500).record).toMatchObject({ total_ms: 5110, stage_ms: { outbox_lag: 5100 } });
   });
 });

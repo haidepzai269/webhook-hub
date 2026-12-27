@@ -54,7 +54,7 @@ Quy tắc: **một enum đóng**, ghi ở `libs/common/src/causes.ts` (giai đo�
 | `slow.db` | `db_commit`/`db_*` chiếm phần lớn | ha_tang | có nếu kéo dài | Neon chậm/pool cạn; metric pool, `hub_backpressure_factor{dependency="db"}`; trace span DB |
 | `slow.redis` | `redis` chiếm phần lớn | ha_tang | không (BB-2: chỉ chậm, không sai) | Upstash quota/latency; hub vẫn đúng |
 | `slow.queue_wait` | `queue_wait` > `SLOW_QUEUE_WAIT_MS` (message nằm trong hàng đợi) | hub | có nếu lặp | Worker thiếu/đang bận: `hub_backpressure_held`, số consumer, depth hàng đợi |
-| `slow.relay_lag` | `outbox_lag` (created→published) lớn hơn ngưỡng + nhịp chờ cố ý khi rỗng (ADR-0299) | hub | có | Relay kẹt/PG chậm/broker nack: `hub_outbox_lag_seconds`, heartbeat (ADR-248) |
+| `slow.relay_lag` | `outbox_lag` (created→published) lớn; trừ phần relay vừa cố ý ngủ khi rỗng (header `x-outbox-idle-ms`, ADR-299) | hub | có | Relay kẹt/PG chậm/broker nack: `hub_outbox_lag_seconds`, heartbeat (ADR-248) |
 | `slow.deferred_circuit` | bị hoãn có chủ đích vì circuit OPEN/HALF_OPEN | dich | không | Đích đang hỏng — xem `fail.dest_*` cùng `destination_id` |
 | `slow.deferred_throttle` | hoãn vì vượt RPS của đích / ramp | khach | không | Khách đặt `rateLimitRps` thấp; chủ ý |
 | `slow.deferred_backpressure` | hoãn vì chính hub tự giảm tải (DB ốm) | hub | có | `hub_backpressure_factor`, `hub_backpressure_spilled_total` |
@@ -91,7 +91,7 @@ Quy tắc: **một enum đóng**, ghi ở `libs/common/src/causes.ts` (giai đo�
 | `growth.dup_flood` | tỉ lệ `duplicate` của một source vượt ngưỡng | provider | không | Provider retry bão vì ACK chậm/không tới? Kiểm ACK latency |
 | `growth.retry_storm` | số lần thử/sự kiện tăng (attempt:event vượt ngưỡng) | dich | không | Một đích hỏng làm cả hàng đợi retry; circuit |
 | `growth.dlq_swell` | DEAD/phút tăng hoặc DLQ vượt mốc | dich/hub (xem `last_cause`) | có nếu `wrong.schema_mismatch`/`fail.hub_*` | Nhóm theo `last_cause` |
-| `growth.backlog` | độ sâu hàng đợi/`outbox_lag` tăng liên tục | hub | có | Thêm worker; `slow.queue_wait` đi kèm |
+| `growth.backlog` | độ sâu hàng đợi/`outbox_lag` (trừ `x-outbox-idle-ms`, ADR-299) tăng liên tục | hub | có | Thêm worker; `slow.queue_wait` đi kèm |
 | `growth.storage` | dung lượng project/DB tăng nhanh (byte/giờ), kèm bảng nào | khach/provider | có khi gần đầy | `storage-alerts`; ai ghi nhiều (`source_id`); chính sách giữ |
 
 **Phân xử khi một dòng có nhiều dấu hiệu:** `cause` = nguyên nhân **gần với kết quả nhất** theo thứ tự: lỗi (`wrong.*`/`fail.*`) > hoãn có chủ đích (`slow.deferred_*`) > chặng chậm nhất (`slow.*`). Các chặng còn lại vẫn nằm trong `stage_ms`; chặng chiếm ≥ 50% tổng và vượt ngưỡng của nó mới đủ điều kiện làm `cause` `slow.*`.

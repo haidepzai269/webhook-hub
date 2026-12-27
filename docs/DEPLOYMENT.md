@@ -667,7 +667,7 @@ SLOW_INGEST_MS=500       # ngưỡng "chậm" — một nơi duy nhất libs/com
 SLOW_DELIVERY_MS=3000    # chặng gọi đích
 SLOW_NORMALIZE_MS=1000
 SLOW_QUEUE_WAIT_MS=5000  # chờ hàng đợi QUÁ hạn (đã trừ chờ cố ý của retry)
-SLOW_RELAY_LAG_MS=3000   # tuổi dòng outbox lúc relay (hub tự cộng OUTBOX_IDLE_MAX_MS − 500 khi so ngưỡng)
+SLOW_RELAY_LAG_MS=3000   # tuổi dòng outbox lúc relay (không tính phần relay cố ý ngủ khi rỗng)
 COLD_START_WINDOW_S=60   # request đầu của hub-api trong cửa sổ này: header `x-hub-cold: 1` (console đọc để phân biệt Render vừa thức dậy) + slow.cold_start
 EVENT_LOOP_LAG_P99_MS=200 # gauge hub_event_loop_lag_seconds (đọc mỗi 5s, trong bộ nhớ)
 GROWTH_BURST_FACTOR=5    # growth.window: burst_source khi > factor × đường nền (và ≥ GROWTH_MIN_COUNT=100/60s); còn GROWTH_DUP_RATIO, GROWTH_DLQ_MIN, GROWTH_RETRY_RATIO, GROWTH_BACKLOG_WINDOWS

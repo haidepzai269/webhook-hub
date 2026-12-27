@@ -366,7 +366,7 @@ export const growthTotal = new Counter({
 });
 
 /** `growth.window` của hub-worker (retry_storm, dlq_swell, backlog): tổng hợp trong bộ nhớ từ chính các canonical line; ticker 60s ở main.ts. */
-export const workerGrowth = new GrowthWindow(resolveGrowth(), slowThresholds().queueWaitMs, slowThresholds().relayIdleAllowanceMs);
+export const workerGrowth = new GrowthWindow(resolveGrowth(), slowThresholds().queueWaitMs);
 
 setCanonicalObserver((b) => {
   if (b.svc !== 'hub-worker') return;

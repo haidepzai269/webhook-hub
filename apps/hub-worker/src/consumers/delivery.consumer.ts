@@ -224,6 +224,7 @@ interface DeliveryRun {
   queueWaitMs?: number;
   clockSkew: boolean;
   outboxLagMs?: number;
+  relayIdleMs?: number;
   stages: Partial<Record<Stage, number>>;
   tenantId: string;
   deliveryId: string;
@@ -266,6 +267,7 @@ export class DeliveryConsumer {
       queueWaitMs: hasQw ? qw.ms : undefined,
       clockSkew: qw.clockSkew,
       outboxLagMs: Number.isFinite(lag) && lag > 0 ? Math.round(lag) : undefined,
+      relayIdleMs: Number(headers['x-outbox-idle-ms']) || undefined,
       stages: {},
       tenantId: m.tenantId,
       deliveryId: m.deliveryId,
@@ -283,6 +285,7 @@ export class DeliveryConsumer {
     const h: Record<string, unknown> = { ...(headers || {}), [TRACEPARENT_HEADER]: formatTraceparent(run.ctx.traceId, run.ctx.spanId) };
     if (ttlMs !== null) h['x-due-at'] = Date.now() + ttlMs;
     delete h['x-outbox-age-ms'];
+    delete h['x-outbox-idle-ms'];
     return h;
   }
 
@@ -314,6 +317,7 @@ export class DeliveryConsumer {
         err: o.err,
         // handler (đã gồm dest_http vì dest_http là một phần của thời gian chạy) + phần chờ nằm NGOÀI handler
         totalMs: handlerMs + (run.queueWaitMs ?? 0) + (run.outboxLagMs ?? 0),
+        relayIdleMs: run.relayIdleMs,
         stageMs,
         extra: {
           ...(run.ctx.origin !== 'propagated' ? { trace_origin: run.ctx.origin } : {}),
