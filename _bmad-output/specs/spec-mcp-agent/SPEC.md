@@ -48,6 +48,7 @@ Cơ hội kèm hạn chót. Developer dùng hub muốn giao cho agent việc n�
 
 - Công cụ MCP đi qua cùng luật phân quyền với console (`resolveProjectScope`, `ROLE_SCOPES`), không có bộ luật thứ hai; mọi truy vấn theo tenant đi qua `TenantScopedRepository` (BB-5).
 - Các trần và kiểm tra của console áp dụng y nguyên, gồm trần số project và yêu cầu xác minh email.
+- Đổi hoặc đặt lại mật khẩu thu hồi mọi token của người đó; đăng xuất mọi nơi không thu hồi.
 - Hub chỉ lưu bản băm của token; token không xuất hiện trong log hay audit.
 - Secret ký chỉ trả cho token toàn quyền, không vào log hay audit.
 - Không thêm lệnh Redis nào.
