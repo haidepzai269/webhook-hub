@@ -155,9 +155,15 @@ export default function TokensPage() {
           </Button>
         }
       />
-      {error ? (
-        <ErrorState message={t("page.tokens.load-error", { message: error.message })} onRetry={() => void tokens.refetch()} />
-      ) : (
+      {error && (
+        <ErrorState
+          className="mb-3"
+          message={t("page.tokens.load-error", { message: error.message })}
+          onRetry={() => void tokens.refetch()}
+        />
+      )}
+      {/* Tải lại nền lỗi mà đã có dữ liệu thì giữ bảng — vẫn thấy và thu hồi được token. */}
+      {(data || !error) && (
         <DataTable
           data={data}
           columns={columns}
