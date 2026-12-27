@@ -133,7 +133,7 @@ function detectSlow(input: CanonicalInput, stage: Partial<Record<Stage, number>>
   const handler = Math.max(0, int(input.totalMs) - ext);
   const cands: Array<[Cause, number]> = [];
   if (int(stage.queue_wait) > th.queueWaitMs) cands.push(['slow.queue_wait', int(stage.queue_wait)]);
-  if (int(stage.outbox_lag) > th.relayLagMs) cands.push(['slow.relay_lag', int(stage.outbox_lag)]);
+  if (int(stage.outbox_lag) > th.relayLagMs + th.relayIdleAllowanceMs) cands.push(['slow.relay_lag', int(stage.outbox_lag)]);
   if (int(stage.dest_http) > th.deliveryMs) cands.push(['slow.destination', int(stage.dest_http)]);
   const handlerLimit = input.msg === 'ingest.done' ? th.ingestMs : input.msg === 'normalize.done' ? th.normalizeMs : Infinity;
   if (handler > handlerLimit) {

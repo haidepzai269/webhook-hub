@@ -100,3 +100,25 @@ describe('growth.window — tổng hợp theo cửa sổ 60s trong bộ nhớ (L
     expect(seen.every((v) => Number.isFinite(v) && v >= 0)).toBe(true);
   });
 });
+
+describe('growth.backlog — không tính phần chờ cố ý của outbox relay', () => {
+  const S = { ...resolveGrowth({}), backlogWindows: 3 };
+  const run = (stage: Record<string, number>) => {
+    const gw = new GrowthWindow(S, 5000, 4500);
+    let last: ReturnType<GrowthWindow['flush']> = [];
+    for (let w = 0; w < 3; w++) {
+      gw.observe(buildCanonical({ svc: 'hub-worker', msg: 'normalize.done', outcome: 'ok', traceId: TRACE, totalMs: 5, stageMs: stage }));
+      last = gw.flush();
+    }
+    return last.map((g) => g.cause);
+  };
+
+  it('outbox_lag 5100ms (một nhịp rỗng) không phải tồn đọng', () => {
+    expect(run({ outbox_lag: 5100 })).toEqual([]);
+  });
+
+  it('chờ vượt ngoài phần cố ý thì vẫn báo; queue_wait không được trừ', () => {
+    expect(run({ outbox_lag: 9600 })).toEqual(['growth.backlog']);
+    expect(run({ queue_wait: 5100 })).toEqual(['growth.backlog']);
+  });
+});

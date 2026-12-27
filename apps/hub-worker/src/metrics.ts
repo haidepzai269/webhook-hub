@@ -63,10 +63,10 @@ export const circuitTransitions = new Counter({
   registers: [workerRegistry],
 });
 
-/** Tuổi (giây) của dòng outbox chưa publish CŨ NHẤT mà relay thấy ở lượt gần nhất; 0 khi rỗng. */
+/** Tuổi (giây) của dòng outbox chưa publish CŨ NHẤT mà relay thấy ở lượt gần nhất, trừ phần relay cố ý ngủ quá 500ms (ADR-0299); 0 khi rỗng. */
 export const outboxLag = new Gauge({
   name: 'hub_outbox_lag_seconds',
-  help: 'Tuổi của dòng outbox chưa publish lâu nhất (đo mỗi lượt relay)',
+  help: 'Tuổi của dòng outbox chưa publish lâu nhất, trừ nhịp chờ cố ý khi rỗng (đo mỗi lượt relay)',
   registers: [workerRegistry],
 });
 
@@ -366,7 +366,7 @@ export const growthTotal = new Counter({
 });
 
 /** `growth.window` của hub-worker (retry_storm, dlq_swell, backlog): tổng hợp trong bộ nhớ từ chính các canonical line; ticker 60s ở main.ts. */
-export const workerGrowth = new GrowthWindow(resolveGrowth(), slowThresholds().queueWaitMs);
+export const workerGrowth = new GrowthWindow(resolveGrowth(), slowThresholds().queueWaitMs, slowThresholds().relayIdleAllowanceMs);
 
 setCanonicalObserver((b) => {
   if (b.svc !== 'hub-worker') return;

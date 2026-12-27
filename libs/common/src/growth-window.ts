@@ -84,7 +84,12 @@ export class GrowthWindow {
   private windowMaxWaitMs = 0;
   private overflow = 0;
 
-  constructor(readonly settings: GrowthSettings = resolveGrowth(), private readonly slowWaitMs = 5000) {}
+  constructor(readonly settings: GrowthSettings = resolveGrowth(), private readonly slowWaitMs = 5000, private readonly relayIdleAllowanceMs = 0) {}
+
+  /** Thời gian chờ đáng ngờ: queue_wait + phần outbox_lag VƯỢT nhịp chờ cố ý của relay (ADR-0299). */
+  private waitOf(stageMs: BuiltLine['stageMs']): number {
+    return Number(stageMs.queue_wait ?? 0) + Math.max(0, Number(stageMs.outbox_lag ?? 0) - this.relayIdleAllowanceMs);
+  }
 
   /** Cho `CanonicalObserver`: nhìn MỌI dòng (kể cả bị mẫu/gộp bỏ). Không ném. */
   observe(b: BuiltLine): void {
@@ -98,7 +103,7 @@ export class GrowthWindow {
         c.tenantId ??= r.tenant_id;
         c.provider ??= r.provider;
       } else if (r.msg === 'delivery.attempt') {
-        const wait = Number(b.stageMs.queue_wait ?? 0) + Number(b.stageMs.outbox_lag ?? 0);
+        const wait = this.waitOf(b.stageMs);
         if (wait > this.windowMaxWaitMs) this.windowMaxWaitMs = wait;
         if (typeof r.destination_id === 'string' && (r.outcome === 'ok' || r.outcome === 'retry' || r.outcome === 'dead')) {
           const c = this.slot(this.byDestination, r.destination_id);
@@ -112,7 +117,7 @@ export class GrowthWindow {
           }
         }
       } else if (r.msg === 'normalize.done') {
-        const wait = Number(b.stageMs.queue_wait ?? 0) + Number(b.stageMs.outbox_lag ?? 0);
+        const wait = this.waitOf(b.stageMs);
         if (wait > this.windowMaxWaitMs) this.windowMaxWaitMs = wait;
       }
     } catch {

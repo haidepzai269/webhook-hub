@@ -54,7 +54,7 @@ Quy tắc: **một enum đóng**, ghi ở `libs/common/src/causes.ts` (giai đo�
 | `slow.db` | `db_commit`/`db_*` chiếm phần lớn | ha_tang | có nếu kéo dài | Neon chậm/pool cạn; metric pool, `hub_backpressure_factor{dependency="db"}`; trace span DB |
 | `slow.redis` | `redis` chiếm phần lớn | ha_tang | không (BB-2: chỉ chậm, không sai) | Upstash quota/latency; hub vẫn đúng |
 | `slow.queue_wait` | `queue_wait` > `SLOW_QUEUE_WAIT_MS` (message nằm trong hàng đợi) | hub | có nếu lặp | Worker thiếu/đang bận: `hub_backpressure_held`, số consumer, depth hàng đợi |
-| `slow.relay_lag` | `outbox_lag` (created→published) lớn | hub | có | Relay kẹt/PG chậm/broker nack: `hub_outbox_lag_seconds`, heartbeat (ADR-248) |
+| `slow.relay_lag` | `outbox_lag` (created→published) lớn hơn ngưỡng + nhịp chờ cố ý khi rỗng (ADR-0299) | hub | có | Relay kẹt/PG chậm/broker nack: `hub_outbox_lag_seconds`, heartbeat (ADR-248) |
 | `slow.deferred_circuit` | bị hoãn có chủ đích vì circuit OPEN/HALF_OPEN | dich | không | Đích đang hỏng — xem `fail.dest_*` cùng `destination_id` |
 | `slow.deferred_throttle` | hoãn vì vượt RPS của đích / ramp | khach | không | Khách đặt `rateLimitRps` thấp; chủ ý |
 | `slow.deferred_backpressure` | hoãn vì chính hub tự giảm tải (DB ốm) | hub | có | `hub_backpressure_factor`, `hub_backpressure_spilled_total` |

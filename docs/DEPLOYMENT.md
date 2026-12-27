@@ -667,7 +667,7 @@ SLOW_INGEST_MS=500       # ngưỡng "chậm" — một nơi duy nhất libs/com
 SLOW_DELIVERY_MS=3000    # chặng gọi đích
 SLOW_NORMALIZE_MS=1000
 SLOW_QUEUE_WAIT_MS=5000  # chờ hàng đợi QUÁ hạn (đã trừ chờ cố ý của retry)
-SLOW_RELAY_LAG_MS=3000   # tuổi dòng outbox lúc relay
+SLOW_RELAY_LAG_MS=3000   # tuổi dòng outbox lúc relay (hub tự cộng OUTBOX_IDLE_MAX_MS − 500 khi so ngưỡng)
 COLD_START_WINDOW_S=60   # request đầu của hub-api trong cửa sổ này: header `x-hub-cold: 1` (console đọc để phân biệt Render vừa thức dậy) + slow.cold_start
 EVENT_LOOP_LAG_P99_MS=200 # gauge hub_event_loop_lag_seconds (đọc mỗi 5s, trong bộ nhớ)
 GROWTH_BURST_FACTOR=5    # growth.window: burst_source khi > factor × đường nền (và ≥ GROWTH_MIN_COUNT=100/60s); còn GROWTH_DUP_RATIO, GROWTH_DLQ_MIN, GROWTH_RETRY_RATIO, GROWTH_BACKLOG_WINDOWS
@@ -719,6 +719,8 @@ UPSTASH_EMAIL=                       # email tài khoản Upstash (Developer API
 UPSTASH_API_KEY=                     # Upstash Developer API Read-Only key (thiếu 1 trong 3 biến UPSTASH_* = bỏ qua đo Upstash, vẫn đo Neon)
 UPSTASH_DATABASE_ID=                 # ID database Redis trên Upstash (GET /v2/redis/stats/{database_id})
 DELIVERY_TIMEOUT_MS=5000 # hub-worker: trần tổng một lần gửi, kẹp 1000–10000 (ADR-078); đổi phải restart worker
+OUTBOX_IDLE_MAX_MS=5000  # hub-worker (ADR-0299): trần khoảng chờ của outbox relay khi RỖNG (500ms, gấp đôi dần; có dòng -> về 500ms).
+                         # Kẹp 500–10000; 500 = không giãn. Đánh đổi: sự kiện đầu tiên sau lúc im chờ thêm tới ~5s. Đổi phải restart.
 ALERT_EMAIL_INTERVAL_MS=15000 # hub-worker (CB5, ADR-173): nhịp vòng gửi email cảnh báo; 0 = tắt. Worker CŨNG cần
                          # WEB_PUBLIC_URL (gốc deep link trong thư) + MAIL_DRIVER/MAIL_FROM/GOOGLE_CLIENT_ID/SECRET/REFRESH_TOKEN
                          # giống hub-api. Cấu hình mail sai không làm worker chết: email thử 3 lần rồi FAILED (log + metric)

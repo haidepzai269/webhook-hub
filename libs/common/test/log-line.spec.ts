@@ -180,3 +180,21 @@ describe('env: ngưỡng + lấy mẫu + cold start (Admin chốt 2026-10-18)', 
     resetColdStartForTest();
   });
 });
+
+describe('slow.relay_lag — trừ phần chờ cố ý của relay khi outbox rỗng (OUTBOX_IDLE_MAX_MS)', () => {
+  const lag = (ms: number, env: Record<string, string>) =>
+    buildCanonical(base({ svc: 'hub-worker', msg: 'normalize.done', outcome: 'ok', totalMs: ms + 10, stageMs: { outbox_lag: ms } }), resolveSlowThresholds(env)).record.cause;
+
+  it('mặc định (trần 5000): lag 5100ms sau lúc rỗng không phải chậm; quá 7500ms mới chậm', () => {
+    expect(lag(5100, {})).toBeUndefined();
+    expect(lag(7600, {})).toBe('slow.relay_lag');
+  });
+
+  it('SLOW_RELAY_LAG_MS đặt tường minh cũng được cộng phần chờ cố ý', () => {
+    expect(lag(5100, { SLOW_RELAY_LAG_MS: '3000' })).toBeUndefined();
+  });
+
+  it('OUTBOX_IDLE_MAX_MS=500: ngưỡng y như cũ', () => {
+    expect(lag(3100, { OUTBOX_IDLE_MAX_MS: '500' })).toBe('slow.relay_lag');
+  });
+});

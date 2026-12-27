@@ -3,7 +3,7 @@ import { beat } from '../heartbeat';
 import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaService } from '@hub/database';
 import { EXCHANGES, ROUTING_KEYS } from '@hub/messaging';
-import { CAUSES, LogThrottle, REPLAY_OF_HEADER, TRACEPARENT_HEADER, errInfo, logger, reportUnexpected } from '@hub/common';
+import { CAUSES, LogThrottle, OUTBOX_BASE_POLL_MS, REPLAY_OF_HEADER, TRACEPARENT_HEADER, errInfo, logger, reportUnexpected, resolveOutboxIdleMaxMs } from '@hub/common';
 import * as amqp from 'amqplib';
 import { classifyInfraError } from '../consumers/infra-errors';
 
@@ -14,8 +14,9 @@ import { classifyInfraError } from '../consumers/infra-errors';
 const RELAY_TX_TIMEOUT_MS = 15_000;
 const RELAY_TX_MAX_WAIT_MS = 5_000;
 /**
- * Review SPEC-3 #3: số dòng mỗi lượt. Lượt lấy ĐẦY lô thì chạy lượt kế ngay (không ngủ 500ms) —
- * backlog xả theo tốc độ broker/DB, không theo nhịp poll. Lô rỗng/lẻ thì quay về nhịp ~500ms.
+ * Review SPEC-3 #3: số dòng mỗi lượt. Lượt lấy ĐẦY lô thì chạy lượt kế ngay (không ngủ) —
+ * backlog xả theo tốc độ broker/DB, không theo nhịp poll. Lô lẻ quay về nhịp ~500ms; lô RỖNG thì giãn gấp đôi
+ * tới `OUTBOX_IDLE_MAX_MS` (ADR-0299: poll 2 lần/giây khi rỗng tốn băng thông Neon).
  */
 export const RELAY_BATCH = 200;
 
@@ -70,6 +71,11 @@ export class OutboxRelay implements OnModuleInit, OnModuleDestroy {
   private channel: amqp.ConfirmChannel | null = null;
   /** Broker/PG rớt thì mỗi nhịp ~500ms đều lỗi -> tối đa 1 dòng / 30s (kèm số đã gộp), như normalize/delivery. */
   private readonly errorLogThrottle = new LogThrottle();
+  private readonly idleMaxMs = resolveOutboxIdleMaxMs();
+  /** Khoảng chờ (chưa jitter) trước lượt kế: 500ms, gấp đôi sau mỗi lượt rỗng. */
+  private delayMs = OUTBOX_BASE_POLL_MS;
+  /** Phần chờ CỐ Ý quá 500ms trước lượt đang chạy — không phải lag, trừ khỏi `hub_outbox_lag_seconds`. */
+  private idleExtraMs = 0;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -102,9 +108,10 @@ export class OutboxRelay implements OnModuleInit, OnModuleDestroy {
 
   private scheduleNext(immediate = false) {
     if (!this.isRunning) return;
-    // Độ lệch ngẫu nhiên ±100ms quanh nhịp poll 500ms (N worker không cùng đập vào bảng outbox một nhịp — KHÔNG phải tầng retry); lô vừa rồi đầy -> chạy ngay (vẫn qua setTimeout 0 để không đệ quy sâu).
+    // Độ lệch ngẫu nhiên ±100ms quanh nhịp poll hiện tại (N worker không cùng đập vào bảng outbox một nhịp — KHÔNG phải tầng retry); lô vừa rồi đầy -> chạy ngay (vẫn qua setTimeout 0 để không đệ quy sâu).
     const jitter = Math.floor(Math.random() * 200) - 100;
-    const interval = immediate ? 0 : Math.max(200, 500 + jitter);
+    const interval = immediate ? 0 : Math.max(200, this.delayMs + jitter);
+    this.idleExtraMs = immediate ? 0 : this.delayMs - OUTBOX_BASE_POLL_MS;
     // Luôn giữ đúng MỘT timer: lỡ có ai gọi trùng thì timer cũ bị huỷ, không sinh vòng lặp song song.
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.pollAndPublish(), interval);
@@ -113,6 +120,8 @@ export class OutboxRelay implements OnModuleInit, OnModuleDestroy {
   private async pollAndPublish() {
     if (!this.isRunning) return;
     let full = false;
+    // Lỗi / chưa có channel giữ nhịp 500ms như cũ: hồi phục nhanh, heartbeat không cũ thêm vì giãn nhịp.
+    let nextDelayMs = OUTBOX_BASE_POLL_MS;
 
     try {
       // Chưa có channel (đang thử kết nối AMQP): chỉ return — `finally` bên dưới lên lịch vòng sau.
@@ -123,6 +132,7 @@ export class OutboxRelay implements OnModuleInit, OnModuleDestroy {
       }
       const publishedCount = await this.relayBatch(this.channel);
       full = publishedCount >= RELAY_BATCH;
+      if (publishedCount === 0) nextDelayMs = Math.min(this.idleMaxMs, this.delayMs * 2);
       beat(); // ADR-248: lượt làm việc THẬT thành công (Postgres + broker) — chỉ trong bộ nhớ
       if (publishedCount > 0) {
         logger.debug({ count: publishedCount, full }, 'Outbox Relay đã publish xong batch');
@@ -136,6 +146,7 @@ export class OutboxRelay implements OnModuleInit, OnModuleDestroy {
         if (cause === 'fail.hub_unknown') reportUnexpected(err, { cause, stage: 'relay' }); // LOGGING.md §11: chỉ lỗi lạ; fail.hub_db/broker đã có metric + cảnh báo
       }
     } finally {
+      this.delayMs = nextDelayMs;
       this.scheduleNext(full);
     }
   }
@@ -162,8 +173,8 @@ export class OutboxRelay implements OnModuleInit, OnModuleDestroy {
           FOR UPDATE SKIP LOCKED;
         `);
 
-        // S3-4: lag = tuổi dòng chưa publish cũ nhất trong lượt này (ORDER BY id ~ thứ tự tạo). 0 khi rỗng.
-        outboxLag.set(rows.length === 0 ? 0 : Math.max(0, Number(rows[0].age_s) || 0));
+        // S3-4: lag = tuổi dòng chưa publish cũ nhất trong lượt này (ORDER BY id ~ thứ tự tạo), trừ nhịp chờ cố ý. 0 khi rỗng.
+        outboxLag.set(rows.length === 0 ? 0 : Math.max(0, (Number(rows[0].age_s) || 0) - this.idleExtraMs / 1000));
         if (rows.length === 0) return 0;
 
         // LOGGING.md §3.2/§4: đóng dấu thời điểm publish (queue_wait = now − max(published_ts, due_ts) ở consumer), tuổi dòng outbox
