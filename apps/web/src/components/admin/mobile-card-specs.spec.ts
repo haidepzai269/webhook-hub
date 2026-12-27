@@ -7,6 +7,7 @@ import {
   PROJECT_MOBILE_CARD,
   SOURCE_MOBILE_CARD,
   SUBSCRIPTION_MOBILE_CARD,
+  TOKEN_MOBILE_CARD,
 } from "./mobile-card-specs";
 import { type MobileCardSpec, planMobileCard } from "./responsive-table-logic";
 
@@ -22,6 +23,7 @@ const CASES: [string, MobileCardSpec, string][] = [
   ["Đăng ký", SUBSCRIPTION_MOBILE_CARD, "app/(admin)/dashboard/subscriptions/page.tsx"],
   ["Nhật ký", AUDIT_MOBILE_CARD, "app/(admin)/dashboard/audit/page.tsx"],
   ["Dự án", PROJECT_MOBILE_CARD, "app/(admin)/dashboard/projects/page.tsx"],
+  ["Token", TOKEN_MOBILE_CARD, "app/(admin)/(account)/tokens/page.tsx"],
 ];
 
 describe("Thẻ mobile tầng B (ADR-261 pha 2)", () => {

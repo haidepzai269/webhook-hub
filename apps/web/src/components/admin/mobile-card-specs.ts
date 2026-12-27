@@ -47,3 +47,11 @@ export const PROJECT_MOBILE_CARD: MobileCardSpec = {
   wide: ["usage", "quota"],
   actions: "actions",
 };
+
+/** Story 3 spec MCP: thẻ token cá nhân dưới `md` — tên + trạng thái / tiền tố, mức quyền, hạn, dùng lần cuối / nút thu hồi. */
+export const TOKEN_MOBILE_CARD: MobileCardSpec = {
+  title: "name",
+  badge: "status",
+  meta: ["prefix", "access", "expires", "lastUsed"],
+  actions: "actions",
+};

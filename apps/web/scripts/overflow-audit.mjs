@@ -191,7 +191,7 @@ const PAGES = [
   "/dashboard", "/dashboard/sources", "/dashboard/destinations", "/dashboard/subscriptions", "/dashboard/events",
   "/dashboard/deliveries", "/dashboard/dlq", "/dashboard/audit", "/dashboard/api-keys", "/dashboard/projects",
   "/dashboard/storage", "/dashboard/alerts", "/dashboard/flow", "/dashboard/settings", "/dashboard/playground",
-  `/dashboard/events/${events[0].id}`, "/alerts", "/settings", "/projects", "/dashboard/ui-kit", "/shop", "/shop/settings",
+  `/dashboard/events/${events[0].id}`, "/alerts", "/settings", "/tokens", "/projects", "/dashboard/ui-kit", "/shop", "/shop/settings",
 ].filter((p) => !ONLY || ONLY.some((o) => p.includes(o)));
 
 /** Chạy trong trang: liệt kê mọi chỗ tràn ngang. Ngoại lệ có chủ đích gắn `data-hscroll-ok` (khối code/JSON/log/canvas). */
