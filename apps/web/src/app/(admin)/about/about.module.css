@@ -1,0 +1,746 @@
+/* Trang /about: token theme của app (sáng/tối); --signal/--hold khai ở page.tsx (biến thể dark: của Tailwind). */
+.page {
+  --gutter: clamp(1rem, 5vw, 4rem);
+  --display: var(--font-be-vietnam-pro), var(--font-sans), system-ui, sans-serif;
+  overflow-x: clip;
+}
+
+.page > header,
+.page > main > *,
+.page > footer {
+  width: min(100%, 80rem);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+.page code {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+.page :is(a, button, input):focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+}
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -10rem;
+  background: var(--background);
+  padding: 0.5rem 1rem;
+  z-index: 10;
+}
+.skip:focus {
+  top: 0.5rem;
+}
+
+/* ── Đầu trang ─────────────────────────────── */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block: 1rem;
+}
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--display);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.headerTools {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+.tool {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tool:hover {
+  background: var(--muted);
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 1.25rem;
+  border-radius: var(--radius);
+  font-weight: 600;
+  cursor: pointer;
+}
+.primary {
+  background: var(--signal);
+  color: var(--background);
+}
+.secondary {
+  border: 1px solid var(--border);
+}
+.primary:hover,
+.secondary:hover {
+  opacity: 0.88;
+}
+.primary:disabled,
+.secondary:disabled,
+.textLink:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.textLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-inline: 0.25rem;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  margin-top: 1.5rem;
+}
+
+/* ── Mở đầu + đường ống ─────────────────────── */
+.hero {
+  display: grid;
+  gap: 1.25rem 3rem;
+  padding-block: clamp(1.5rem, 4vh, 3rem) 1.75rem;
+}
+.heroTitle {
+  font-family: var(--display);
+  font-size: clamp(2.25rem, 4.8vw, 4rem);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.heroTitle em {
+  display: block;
+  font-style: normal;
+  color: var(--signal);
+}
+.heroSide .actions {
+  margin-top: 1.25rem;
+}
+.lead {
+  font-size: 1.05rem;
+  line-height: 1.7;
+  color: var(--muted-foreground);
+  max-width: 34rem;
+}
+
+/* Sân khấu: tấm tối ở CẢ hai giao diện để đường ống là tâm điểm của trang. */
+.page > main > .pipeline {
+  --stage: oklch(0.25 0.045 185);
+  --signal: oklch(0.82 0.15 165);
+  --ink: oklch(0.97 0.01 180);
+  --ink-soft: oklch(0.8 0.03 185);
+  --line: oklch(0.4 0.045 185);
+  width: min(100% - 1rem, 80rem - 2 * var(--gutter) + 2rem);
+  padding: 1rem clamp(0.75rem, 2.5vw, 2rem) 0.5rem;
+  border-radius: calc(var(--radius) * 2);
+  background: var(--stage);
+  color: var(--ink);
+}
+.track {
+  position: relative;
+  --node: 3rem;
+}
+.stations {
+  display: grid;
+  grid-auto-rows: 1fr;
+}
+.stations li {
+  display: grid;
+  grid-template-columns: var(--node) minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem;
+  min-height: 8.5rem;
+  padding-block: 0.5rem;
+}
+.stations h2 {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.2rem;
+}
+.stations p {
+  margin-top: 0.15rem;
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+.node {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--node);
+  height: var(--node);
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  background: var(--stage);
+  color: var(--ink-soft);
+}
+.nodeIcon {
+  width: 45%;
+  height: 45%;
+}
+.lit {
+  position: absolute;
+  inset: -2px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--signal);
+  color: var(--stage);
+}
+.ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  border: 3px solid var(--signal);
+  opacity: 0;
+}
+/* Ray chạy từ tâm trạm đầu tới tâm trạm cuối: 5 hàng bằng nhau -> 10% mỗi đầu. */
+.rail {
+  position: absolute;
+  left: calc(var(--node) / 2 - 3px);
+  width: 6px;
+  top: 10%;
+  bottom: 10%;
+  border-radius: 6px;
+  background: var(--line);
+}
+.fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--signal);
+  transform-origin: top left;
+}
+.packetLane {
+  position: absolute;
+  inset: 0;
+  visibility: hidden; /* chỉ GSAP bật; không chuyển động thì không có gói tin đứng yên vô nghĩa */
+  pointer-events: none;
+}
+.packet {
+  position: absolute;
+  left: -0.5rem;
+  top: -0.75rem;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 6px;
+  border: 3px solid var(--stage);
+  background: var(--ink);
+}
+.chip,
+.logos {
+  display: inline-flex;
+  margin-top: 0.6rem;
+}
+.page .chip {
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--signal);
+  border-radius: 999px;
+  color: var(--signal);
+  font-size: 0.75rem;
+}
+.logos {
+  gap: 0.35rem;
+}
+.logos > span {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  background: var(--card);
+}
+.pause {
+  display: none;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+  min-height: 2.5rem;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+  .pause {
+    display: flex;
+  }
+}
+
+/* ── Các phần ──────────────────────────────── */
+.section {
+  padding-block: clamp(2.5rem, 4.5vw, 3.75rem);
+}
+/* Dải nền tràn mép để chia nhịp các phần. */
+.band {
+  --band: color-mix(in oklch, var(--signal) 7%, var(--background));
+  background: var(--band);
+  box-shadow: 0 0 0 100vmax var(--band);
+  clip-path: inset(0 -100vmax);
+}
+.split {
+  display: grid;
+  gap: 2.5rem 4rem;
+  align-items: start;
+}
+.split > * {
+  min-width: 0;
+}
+.h2,
+.h2Big {
+  font-family: var(--display);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.h2 {
+  font-size: clamp(1.75rem, 3.4vw, 2.5rem);
+}
+.h2Big {
+  font-size: clamp(2.25rem, 5.4vw, 4rem);
+}
+.body {
+  margin-top: 1rem;
+  max-width: 38rem;
+  color: var(--muted-foreground);
+  line-height: 1.75;
+}
+.note {
+  margin-top: 1.25rem;
+  max-width: 40rem;
+  font-size: 0.875rem;
+  line-height: 1.7;
+  color: var(--muted-foreground);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.925rem;
+}
+.table :is(th, td) {
+  padding: 0.9rem 0.75rem 0.9rem 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  line-height: 1.55;
+}
+.table thead th {
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+.table tbody th {
+  font-weight: 600;
+  width: 8rem;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.ack {
+  display: grid;
+  gap: 3rem 4rem;
+  align-items: start;
+}
+.ack > * {
+  min-width: 0;
+}
+.ackTrack {
+  position: relative;
+  padding-left: 2rem;
+}
+.ackRail {
+  position: absolute;
+  left: 0;
+  top: 0.5rem;
+  bottom: 0.5rem;
+  width: 4px;
+  border-radius: 4px;
+  background: var(--border);
+}
+.ackFill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--signal);
+  transform-origin: top;
+}
+.ackList li {
+  display: grid;
+  gap: 0.25rem;
+  padding-block: 1rem;
+}
+.ackList code {
+  font-weight: 600;
+}
+.ackList span {
+  color: var(--muted-foreground);
+}
+.ackList li[data-commit] code {
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  color: var(--signal);
+  line-height: 1.2;
+}
+.ackList li[data-commit] span {
+  color: var(--foreground);
+}
+
+.demo {
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--signal);
+  border-radius: var(--radius);
+  background: var(--card);
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+.key {
+  display: block;
+}
+.stores {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+.stores > div {
+  display: grid;
+  align-content: space-between;
+  gap: 0.35rem;
+  padding: 0.75rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  font-size: 0.8rem;
+}
+.stores > div[data-on] {
+  border: 1px solid var(--signal);
+  background: color-mix(in oklch, var(--signal) 10%, transparent);
+}
+.stores strong {
+  font-family: var(--display);
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+.demoControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+.log {
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+.log li {
+  border-left: 3px solid var(--hold);
+  padding-left: 0.75rem;
+}
+.log li[data-kind="first"] {
+  border-color: var(--signal);
+}
+.log li[data-kind="empty"] {
+  border-color: var(--border);
+  color: var(--muted-foreground);
+}
+
+.shape {
+  margin-top: 2rem;
+}
+.pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+.pick button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding-inline: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.pick button[aria-pressed="true"] {
+  border-color: var(--foreground);
+  background: var(--muted);
+  font-weight: 600;
+}
+.shapeCols {
+  display: grid;
+  gap: 1.5rem;
+}
+.shapeCols figure {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.shapeCols figcaption {
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+}
+.shapeCols pre {
+  flex: 1;
+  margin-top: 0;
+}
+.code {
+  margin-top: 1.25rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.8rem;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.codeOut {
+  border-color: var(--signal);
+}
+
+.ladder {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 2rem;
+}
+.ladder li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+  width: calc(58% + var(--step) * 7%);
+  padding: 0.7rem 0.9rem;
+  border-left: 4px solid var(--hold);
+  border-radius: var(--radius);
+  background: color-mix(in oklch, var(--hold) calc(8% + var(--step) * 3%), var(--card));
+}
+.ladder li:first-child {
+  border-color: var(--signal);
+  background: var(--card);
+}
+.ladder strong {
+  font-family: var(--display);
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+.ladder small {
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+}
+.ladder li span {
+  margin-left: auto;
+  font-size: 0.8rem;
+  color: var(--muted-foreground);
+}
+.ladder li.deadTile {
+  border: 2px dashed var(--destructive);
+  background: transparent;
+  color: var(--destructive);
+}
+
+.twoNotes {
+  display: grid;
+  gap: 1.25rem 4rem;
+  margin-top: 2.5rem;
+  line-height: 1.75;
+}
+
+.ways {
+  display: grid;
+  gap: 3rem 4rem;
+  margin-top: 2rem;
+}
+.ways > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ways h3 {
+  font-family: var(--display);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+.ways .body {
+  flex: 1;
+}
+
+.arch div {
+  display: grid;
+  gap: 0.25rem 1.5rem;
+  padding-block: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+.arch dt {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-weight: 600;
+}
+.arch dd {
+  color: var(--muted-foreground);
+  line-height: 1.6;
+}
+
+.end {
+  padding-block: clamp(3rem, 6vw, 5rem);
+}
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 1.5rem 2rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
+}
+.footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1.5rem;
+}
+.footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.heroLogin {
+  display: none;
+}
+@media (max-width: 30rem) {
+  .headerLogin {
+    display: none;
+  }
+  .heroLogin {
+    display: inline-flex;
+  }
+  .header {
+    gap: 0.5rem;
+  }
+  .headerTools {
+    gap: 0.35rem;
+  }
+  .headerTools .tool {
+    width: 2.25rem;
+  }
+  .headerTools .primary {
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
+  }
+  .logo {
+    gap: 0.35rem;
+    font-size: 0.9rem;
+  }
+}
+@media (min-width: 48rem) {
+  .twoNotes,
+  .ways {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .arch div {
+    grid-template-columns: 9rem 1fr;
+  }
+}
+@media (min-width: 64rem) {
+  .hero {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    align-items: end;
+  }
+  .split {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .ack {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .ackIntro {
+    position: sticky;
+    top: 4rem;
+  }
+  .shapeCols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .page > main > .pipeline {
+    padding-top: 2rem;
+  }
+  .track {
+    --node: 4rem;
+  }
+  .stations {
+    grid-auto-rows: auto;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .stations li {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    justify-items: center;
+    gap: 1rem;
+    text-align: center;
+    padding: 0 0.4rem;
+  }
+  .logos {
+    justify-content: center;
+  }
+  .rail {
+    left: 10%;
+    right: 10%;
+    width: auto;
+    top: calc(var(--node) / 2 - 3px);
+    bottom: auto;
+    height: 6px;
+  }
+  .packet {
+    left: -0.75rem;
+    top: -0.5rem;
+  }
+  .ladder {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    align-items: end;
+  }
+  .ladder li {
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: flex-start;
+    width: auto;
+    height: calc(6.5rem + var(--step) * 1.25rem);
+    border-left: 0;
+    border-top: 4px solid var(--hold);
+  }
+  .ladder li:first-child {
+    border-top-color: var(--signal);
+  }
+  .ladder li span {
+    margin: 0.4rem 0 0;
+  }
+  .ladder li.deadTile {
+    border: 2px dashed var(--destructive);
+  }
+}
