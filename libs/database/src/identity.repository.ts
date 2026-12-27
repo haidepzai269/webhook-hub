@@ -43,6 +43,22 @@ export interface AlertEmailRecipient {
   mutedProjects: string[];
 }
 
+export type PersonalTokenAccessCode = 'read' | 'full';
+
+/** Cột được phép ra khỏi DB khi trả cho người dùng — KHÔNG có `tokenHash`. */
+const PERSONAL_TOKEN_VIEW = {
+  id: true,
+  name: true,
+  tokenPrefix: true,
+  access: true,
+  expiresAt: true,
+  lastUsedAt: true,
+  revokedAt: true,
+  createdAt: true,
+} satisfies Prisma.PersonalAccessTokenSelect;
+
+export type PersonalTokenRow = Prisma.PersonalAccessTokenGetPayload<{ select: typeof PERSONAL_TOKEN_VIEW }>;
+
 export interface SessionRow {
   id: string;
   userId: string;
@@ -56,7 +72,7 @@ export interface SessionRow {
 
 /**
  * SPEC-auth §5.1: chỗ DUY NHẤT chạm bảng danh tính (`users`, `project_members`, `auth_sessions`, `email_tokens`,
- * `auth_audit`, và tạo `projects` cho người dùng). Các bảng này được tra TRƯỚC khi biết tenant nên không đi qua
+ * `auth_audit`, `personal_access_tokens`, và tạo `projects` cho người dùng). Các bảng này được tra TRƯỚC khi biết tenant nên không đi qua
  * `TenantScopedRepository`; mọi truy vấn có tên rõ ràng ở đây (gate BB-5 chặn `prisma.user.` … ở nơi khác).
  * Truyền `tx` để chạy trong transaction của người gọi.
  */
@@ -378,11 +394,49 @@ export class IdentityRepository {
     return this.db.authSession.findUnique({ where: { id }, select: { id: true, userId: true, familyId: true, revokedAt: true } });
   }
 
+  // ---------------------------------------------------------------- token cá nhân (SPEC-mcp-agent CAP-1)
+
+  /**
+   * CHỈ gọi trong transaction: khoá theo user (advisory xact lock) rồi đếm token còn sống (chưa thu hồi, chưa hết
+   * hạn) — hai request tạo song song không vượt trần.
+   */
+  async lockAndCountLivePersonalTokens(userId: string, now: Date): Promise<number> {
+    await this.db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'personal-token:' + userId}, 0))`;
+    return this.db.personalAccessToken.count({ where: { userId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } });
+  }
+
+  createPersonalToken(data: {
+    userId: string;
+    name: string;
+    tokenPrefix: string;
+    tokenHash: string;
+    access: PersonalTokenAccessCode;
+    expiresAt: Date | null;
+    createdAt: Date;
+  }): Promise<PersonalTokenRow> {
+    return this.db.personalAccessToken.create({ data, select: PERSONAL_TOKEN_VIEW });
+  }
+
+  /** Mọi token của một người (kể cả đã thu hồi / hết hạn), mới nhất trước. */
+  listPersonalTokens(userId: string): Promise<PersonalTokenRow[]> {
+    return this.db.personalAccessToken.findMany({ where: { userId }, select: PERSONAL_TOKEN_VIEW, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+  }
+
+  /** Thu hồi token CỦA `userId`; 0 = không có / của người khác / đã thu hồi (mốc cũ giữ nguyên). */
+  async revokePersonalToken(userId: string, id: string, at: Date): Promise<number> {
+    const r = await this.db.personalAccessToken.updateMany({ where: { id, userId, revokedAt: null }, data: { revokedAt: at } });
+    return r.count;
+  }
+
+  findPersonalToken(userId: string, id: string): Promise<PersonalTokenRow | null> {
+    return this.db.personalAccessToken.findFirst({ where: { id, userId }, select: PERSONAL_TOKEN_VIEW });
+  }
+
   // ---------------------------------------------------------------- mật khẩu + xác minh (SPEC-auth §5.2, AU2)
 
   /**
    * N-1 (review AU vòng 2, ADR-121): người chứng minh được hộp thư nhận tài khoản — xoá mọi thứ do người đặt mật khẩu
-   * TRƯỚC đó để lại: tên hiển thị, githubId, lời mời họ gửi còn chờ, mọi token email chờ, mọi phiên. Trả id các project
+   * TRƯỚC đó để lại: token cá nhân, tên hiển thị, githubId, lời mời họ gửi còn chờ, mọi token email chờ, mọi phiên. Trả id các project
    * mà user là thành viên DUY NHẤT (người gọi thu hồi key của chúng — key do người nắm tài khoản trước đó tạo).
    */
   async resetClaimedAccount(userId: string, email: string, name: string, reason: string, at: Date): Promise<string[]> {
@@ -390,6 +444,7 @@ export class IdentityRepository {
     await this.db.emailToken.updateMany({ where: { invitedBy: userId, purpose: 'invite', usedAt: null }, data: { usedAt: at } });
     await this.db.emailToken.updateMany({ where: { email, purpose: { in: ['verify_email', 'reset_password'] }, usedAt: null }, data: { usedAt: at } });
     await this.revokeUserSessions(userId, reason, at);
+    await this.db.personalAccessToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: at } });
     const mine = await this.db.projectMember.findMany({ where: { userId }, select: { tenantId: true } });
     const sole: string[] = [];
     for (const { tenantId } of mine) if ((await this.db.projectMember.count({ where: { tenantId } })) === 1) sole.push(tenantId);

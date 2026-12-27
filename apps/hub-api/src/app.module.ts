@@ -23,6 +23,7 @@ import { SourceConnectionsController } from './modules/console/source-connection
 import { CatalogController } from './modules/console/catalog.controller';
 import { AlertsController, MeLocaleController } from './modules/alerts/alerts.controller';
 import { OperatorGuard } from './modules/console/operator.guard';
+import { PersonalTokensController } from './modules/console/personal-tokens.controller';
 import { InsightsController } from './modules/insights/insights.controller';
 import { TrafficController } from './modules/traffic/traffic.controller';
 import { StorageController } from './modules/storage/storage.controller';
@@ -42,6 +43,7 @@ export function hubApiControllers(nodeEnv: string | undefined = process.env.NODE
     InsightsController, // CB6: nhận định theo project (thành viên đọc được project)
     TrafficController, // EG5 (ADR-181): lưu lượng theo source — scope traffic:read (owner + operator)
     StorageController, // QT4 (ADR-184): dung lượng + lệnh dọn — scope storage:read / storage:write
+    PersonalTokensController, // SPEC-mcp-agent CAP-1: token cá nhân của CHÍNH người gọi
     ServiceStorageController, // QT4b (ADR-187): /v1/p — key storage:write áp dụng gợi ý dọn
   ];
   return nodeEnv === 'production' ? base : [...base, MockController];

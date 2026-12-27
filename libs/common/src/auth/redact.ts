@@ -29,12 +29,14 @@ export const LOG_REDACT_OPTIONS = {
 // Cơ sở của tối ưu khoá object < MIN_SECRET_MATCH_LEN ký tự bỏ qua scrubSecrets (logger.ts, ADR-256): mọi mẫu dưới đây khớp tối thiểu >= 8 ký tự.
 // Thêm mẫu NGẮN (vd `sk_`) thì thêm mẫu vào PATTERN_MIN_SAMPLES; test `redact-min-match` đỏ nếu mẫu < 8 hoặc quên thêm mẫu.
 export const MIN_SECRET_MATCH_LEN = 8;
-export const PATTERN_MIN_SAMPLES: string[] = ['hk_live_AAAAAAAA', 'whsec_AAAAAA', '__Host-hub_at=A', 'hub_csrf=A', 'Bearer AAAAAAAA', 'sk-ant-AAAAAAAA', 'AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'session=AAAAAA'];
+export const PATTERN_MIN_SAMPLES: string[] = ['hk_live_AAAAAAAA', 'whsec_AAAAAA', '__Host-hub_at=A', 'hub_csrf=A', 'Bearer AAAAAAAA', 'sk-ant-AAAAAAAA', 'AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'session=AAAAAA', 'whp_AAAAAAAA'];
 export const SECRET_PATTERN_COUNT = (): number => PATTERNS.length;
 const PATTERNS: [RegExp, string][] = [
   [/\bhk_(live|test)_[A-Za-z0-9_-]{8,}/g, 'hk_$1_***'],
   // LOGGING.md §5: signing secret của endpoint (`whsec_…`) không bao giờ vào log.
   [/\bwhsec_[A-Za-z0-9+/=_-]{6,}/g, 'whsec_***'],
+  // SPEC-mcp-agent: token cá nhân (`whp_…`) không bao giờ vào log.
+  [/\bwhp_[A-Za-z0-9_-]{8,}/g, 'whp_***'],
   [/(__Host-hub_(?:at|rt|oauth)=)[^;\s"]+/g, '$1***'],
   [/(hub_csrf=)[^;\s"]+/g, '$1***'],
   [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, '$1***'],

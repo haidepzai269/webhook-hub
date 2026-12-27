@@ -90,6 +90,12 @@ export const ERROR_CATALOG = {
     params: ['limit'],
     fix: (p) => `You can own at most ${Number.isInteger(p.limit) ? p.limit : 'the allowed number of'} projects. Delete an unused project or verify your email to raise the limit.`,
   },
+  token_limit: {
+    status: 409,
+    message: 'You have reached the maximum number of active personal access tokens.',
+    params: ['limit'],
+    fix: (p) => `You can have at most ${Number.isInteger(p.limit) ? p.limit : 'the allowed number of'} active tokens. Revoke a token you no longer use, then create a new one.`,
+  },
   // ---- không tìm thấy (MỘT câu cho "không tồn tại" lẫn "của project khác" — chống dò) ----
   not_found: {
     status: 404,

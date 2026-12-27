@@ -143,6 +143,14 @@ curl -si -X POST $API/api/v1/projects -b cookies.txt -H "x-csrf-token: $CSRF" -d
 curl -si -X POST $API/api/v1/projects -b cookies.txt -H "x-csrf-token: $CSRF" -d '{"slug":"thu-n","name":"N"}'
 ```
 
+## token_limit
+
+**409 (console).** Đã có tối đa số token cá nhân còn sống (chưa thu hồi, chưa hết hạn). Tham số: `limit`.
+**Sửa:** thu hồi token không dùng nữa rồi tạo lại.
+```bash
+curl -si -X DELETE $API/api/v1/me/tokens/$TOKEN_ID -b cookies.txt -H "x-csrf-token: $CSRF"
+```
+
 ## not_found
 
 **404.** Tài nguyên không tồn tại **hoặc thuộc project khác** — hai trường hợp trả **cùng một body** (chỉ khác `requestId`)
