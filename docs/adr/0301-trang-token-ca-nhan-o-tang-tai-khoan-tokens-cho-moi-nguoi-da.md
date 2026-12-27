@@ -1,4 +1,4 @@
-# ADR-300 — Trang token cá nhân ở tầng tài khoản `/tokens`, cho mọi người đăng nhập (2026-12-27)
+# ADR-301 — Trang token cá nhân ở tầng tài khoản `/tokens`, cho mọi người đăng nhập (2026-12-27)
 
 **Vấn đề:** Token MCP gắn người, không gắn dự án; console cần một chỗ tạo/thu hồi (story 3 SPEC-mcp-agent).
 
