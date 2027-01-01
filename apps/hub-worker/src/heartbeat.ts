@@ -6,7 +6,7 @@ import { workerHeartbeat } from './metrics';
  * `beat()` được gọi khi vòng lặp làm việc THẬT hoàn tất một lượt (outbox relay: đọc Postgres + publish + COMMIT thành
  * công) — không phải "process còn sống". Lượt lỗi / chưa có channel thì không beat -> timestamp cũ dần.
  */
-/** Quá ngưỡng này kể từ lượt thành công cuối thì heartbeat coi là cũ (relay tick ~0.5s, một lô tối đa 15s). */
+/** Quá ngưỡng này kể từ lượt thành công cuối thì heartbeat coi là cũ (relay tick 0.5s, rỗng giãn tới tối đa 10s — ADR-299; một lô tối đa 15s). */
 export const HEARTBEAT_MAX_AGE_MS = 45_000;
 
 let lastBeatMs: number | null = null;

@@ -153,8 +153,8 @@ export const MAIN_STEPS: readonly Step[] = [
     id: "outbox-relay",
     label: { vi: "Relay đẩy outbox", en: "Outbox relay publish" },
     detail: {
-      vi: "~500ms: SELECT outbox chưa publish FOR UPDATE SKIP LOCKED → x.hub.events/event.received, chờ confirm.",
-      en: "~500ms: SELECT unpublished outbox FOR UPDATE SKIP LOCKED → x.hub.events/event.received, await confirm.",
+      vi: "Nhịp 0,5s (rỗng giãn tới 5s): SELECT outbox chưa publish FOR UPDATE SKIP LOCKED → x.hub.events/event.received, chờ confirm.",
+      en: "Polls every 0.5s (idle backs off to 5s): SELECT unpublished outbox FOR UPDATE SKIP LOCKED → x.hub.events/event.received, await confirm.",
     },
     component: "hub-worker",
     journey: "normalized",

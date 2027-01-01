@@ -9,12 +9,15 @@ import {
 } from "@/lib/preferences/preferences-config";
 import { persistPreference } from "@/lib/preferences/preferences-storage";
 import type { ResolvedThemeMode } from "@/lib/preferences/theme";
+import { applyThemeMode } from "@/lib/preferences/theme-utils";
 
 export type PreferencesState = {
   values: PreferenceValueMap;
   resolvedThemeMode: ResolvedThemeMode;
   isSynced: boolean;
   setPreference: <K extends PreferenceKey>(key: K, value: PreferenceValueMap[K]) => void;
+  /** Áp theme cho DOM + store mà KHÔNG lưu (trang /about theo hệ thống khi người dùng chưa chọn, ADR-296). */
+  previewThemeMode: (mode: PreferenceValueMap["theme_mode"]) => void;
   resetPreferences: () => void;
 };
 
@@ -41,6 +44,11 @@ export const createPreferencesStore = (initialValues: Partial<PreferenceValueMap
       }));
 
       void persistPreference(key, value);
+    },
+
+    previewThemeMode: (mode) => {
+      const resolvedThemeMode = applyThemeMode(mode);
+      set((state) => ({ values: { ...state.values, theme_mode: mode }, resolvedThemeMode }));
     },
 
     // "Khôi phục mặc định" của bảng giao diện — ngôn ngữ không phải tuỳ chỉnh giao diện nên giữ nguyên.
