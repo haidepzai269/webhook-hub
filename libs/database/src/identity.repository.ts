@@ -273,13 +273,25 @@ export class IdentityRepository {
     return r.count;
   }
 
-  /** Lời mời còn chờ (chưa dùng, chưa hết hạn) của MỘT project. Không trả token/hash. */
-  listPendingInvites(projectId: string, at: Date) {
-    return this.db.emailToken.findMany({
+  /**
+   * Lời mời còn chờ (chưa dùng, chưa hết hạn) của MỘT project. Không trả token/hash.
+   * ADR-0277: kết quả này owner đọc được — người mời là admin KHÔNG phải thành viên -> `invitedBy = 'hub'` (DB giữ id
+   * thật: lúc accept còn kiểm người mời còn quyền).
+   */
+  async listPendingInvites(projectId: string, at: Date) {
+    const rows = await this.db.emailToken.findMany({
       where: { tenantId: projectId, purpose: 'invite', usedAt: null, expiresAt: { gt: at } },
       select: { id: true, email: true, role: true, invitedBy: true, expiresAt: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
     });
+    const ids = [...new Set(rows.flatMap((r) => (r.invitedBy ? [r.invitedBy] : [])))];
+    if (ids.length === 0) return rows;
+    const outside = await this.db.user.findMany({
+      where: { id: { in: ids }, isOperator: true, memberships: { none: { tenantId: projectId } } },
+      select: { id: true },
+    });
+    const hidden = new Set(outside.map((u) => u.id));
+    return rows.map((r) => (r.invitedBy && hidden.has(r.invitedBy) ? { ...r, invitedBy: 'hub' } : r));
   }
 
   /** Mời lại cùng email vào CÙNG project: lời mời cũ chưa dùng bị vô hiệu (không đụng lời mời project khác). */

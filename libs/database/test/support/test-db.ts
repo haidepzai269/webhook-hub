@@ -25,3 +25,19 @@ export function newTestPrisma(role: TestDbRole = 'app', urlOverride?: string): P
   const url = urlOverride ?? testDbUrl(role);
   return new PrismaClient(url ? { datasources: { db: { url } } } : undefined);
 }
+
+/**
+ * Admin S1 (ADR-0277): `hub.admin_audit_log` append-only (trigger chặn cả owner) và `actor_id` FK `users(id)` — user fixture
+ * đã từng vào project như admin (ProjectScopeGuard ghi `project.view`) không xoá được nếu còn dòng nhật ký. Hàm này CHỈ
+ * dùng trong afterAll của test: tạm vô hiệu trigger bằng kết nối OWNER, xoá dòng của đúng các user fixture, bật lại.
+ */
+export async function purgeAdminAuditForTestUsers(owner: PrismaClient, userIds: string[]): Promise<void> {
+  if (userIds.length === 0) return;
+  // MỘT transaction: `ALTER TABLE` giữ khoá SHARE ROW EXCLUSIVE tới COMMIT -> không phiên nào khác (worker verify:db thứ
+  // hai) thấy trigger đang tắt hay chen DISABLE/ENABLE vào giữa; lỗi thì ROLLBACK cả lệnh tắt.
+  await owner.$transaction([
+    owner.$executeRawUnsafe('ALTER TABLE hub.admin_audit_log DISABLE TRIGGER USER'),
+    owner.$executeRawUnsafe('DELETE FROM hub.admin_audit_log WHERE actor_id = ANY($1::uuid[])', userIds),
+    owner.$executeRawUnsafe('ALTER TABLE hub.admin_audit_log ENABLE TRIGGER USER'),
+  ]);
+}

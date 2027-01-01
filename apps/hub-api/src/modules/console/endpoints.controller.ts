@@ -4,7 +4,7 @@ import { aesGcmEncrypt, generateWhsecSecret } from '@hub/crypto';
 import { SAMPLE_TYPES, catalogCoversPattern } from '@hub/common';
 import { SessionGuard } from '../auth/session.guard';
 import { CurrentTenant } from '../auth/current-tenant.decorator';
-import { CurrentUser } from '../auth/current-user.decorator';
+import { AuditActor, prefixedActor } from '../auth/audit-actor';
 import { RedactSecretsInterceptor } from '../api/redact-secrets.interceptor';
 import { ProjectScopeGuard } from './project-scope.guard';
 import { RequireScope } from '../service-api/require-scope.decorator';
@@ -72,14 +72,14 @@ export class ConsoleEndpointsController {
    */
   @Post('endpoints')
   @RequireScope('manage:endpoints')
-  async create(@CurrentTenant() tenantId: string, @CurrentUser() userId: string, @Body() body: any) {
+  async create(@CurrentTenant() tenantId: string, @AuditActor() auditor: string, @Body() body: any) {
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     if (!name || name.length > 255) unprocessable({ error: 'validation_failed', field: 'name', message: 'name là chuỗi 1–255 ký tự' });
     const url = parseEndpointUrl(body?.url);
     const eventTypes = parseConsoleEventTypes(body?.eventTypes);
     const given = parseGivenSecret(body?.signingSecret);
     const acceptUnverified = parseAcceptUnverified(body?.acceptUnverified);
-    const actor = `user:${userId}`;
+    const actor = prefixedActor(auditor); // 'hub' khi admin không là thành viên (không bao giờ `user:hub`)
     const r = await this.endpoints.create(tenantId, { name, url, signingSecret: given, createdByKeyId: null }, actor, async (repo, d) => {
       // ADR-161 (T2): khoá cấu hình luồng trước khi kiểm nguồn — không ghim vào source vừa bị lưu trữ song song.
       await repo.lockFlowConfig();
@@ -139,12 +139,12 @@ export class ConsoleEndpointsController {
   @Post('endpoints/:id/verify')
   @HttpCode(200)
   @RequireScope('manage:endpoints')
-  async verify(@CurrentTenant() tenantId: string, @CurrentUser() userId: string, @Param('id') id: string) {
+  async verify(@CurrentTenant() tenantId: string, @AuditActor() auditor: string, @Param('id') id: string) {
     const d = await this.findWebhook(this.prisma.forTenant(tenantId), id);
     if (!this.verifyLimiter.tryAcquire(d.id)) {
       throw new HttpException({ error: 'rate_limited', message: 'Tối đa 5 lần /verify mỗi phút cho một endpoint' }, HttpStatus.TOO_MANY_REQUESTS);
     }
-    return withFix(await this.endpoints.reverify(tenantId, d, `user:${userId}`));
+    return withFix(await this.endpoints.reverify(tenantId, d, prefixedActor(auditor)));
   }
 
   /**
@@ -156,7 +156,7 @@ export class ConsoleEndpointsController {
   @Post('endpoints/:id/rotate-secret')
   @HttpCode(200)
   @RequireScope('manage:endpoints')
-  async rotateSecret(@CurrentTenant() tenantId: string, @CurrentUser() userId: string, @Param('id') id: string) {
+  async rotateSecret(@CurrentTenant() tenantId: string, @AuditActor() auditor: string, @Param('id') id: string) {
     const d = await this.findWebhook(this.prisma.forTenant(tenantId), id);
     if (d.createdByKeyId) throw hubError('endpoint_owned_by_service', {}, 'Endpoint này do service (API key) quản — xoay secret từ phía service');
     const signingSecret = generateWhsecSecret();
@@ -164,7 +164,7 @@ export class ConsoleEndpointsController {
       const u = await repo.updateDestination(d.id, { signingSecretEncrypted: aesGcmEncrypt(signingSecret, getMasterKey()) });
       // ADR-161 (T1): không ghi được (vừa bị lưu trữ) -> 404, KHÔNG trả một secret chưa từng được lưu.
       if (!u) throw notFound('Endpoint');
-      await repo.createAuditLog({ action: 'endpoint.secret_rotated', entityType: 'destination', entityId: d.id, actor: `user:${userId}`, metadata: { fields: ['signingSecret'] } });
+      await repo.createAuditLog({ action: 'endpoint.secret_rotated', entityType: 'destination', entityId: d.id, actor: prefixedActor(auditor), metadata: { fields: ['signingSecret'] } });
       return u;
     });
     return { endpoint: publicEndpoint(updated, endpointUrl(d.configEncrypted)), signingSecret };

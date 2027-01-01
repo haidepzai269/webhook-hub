@@ -2,6 +2,7 @@ import { PrismaClient, Prisma, Source, SourceSecret } from '@prisma/client';
 import { AlertRow, IN_FLIGHT_DELIVERY_STATUS_SQL, TenantScopedRepository } from './tenant-scoped.repository';
 import { logger } from '@hub/common';
 import { IdentityRepository } from './identity.repository';
+import { AdminAuditRepository } from './admin-audit.repository';
 
 /**
  * PrismaService — COMPOSITION, không `extends PrismaClient` (BB-5).
@@ -356,6 +357,14 @@ export class PrismaService {
     return new IdentityRepository(client);
   }
 
+  /**
+   * Admin S1 (ADR-0280): nhật ký admin — bảng KHÔNG tenant_id, chỉ qua `AdminAuditRepository` (gate `bb5`). Truyền `tx`
+   * để ghi cùng transaction với hành động.
+   */
+  public adminAudit(client: PrismaClient | Prisma.TransactionClient = this.client): AdminAuditRepository {
+    return new AdminAuditRepository(client);
+  }
+
   // ================== Cảnh báo: escape hatch của OPERATOR (CB3, SPEC-canh-bao-nhan-dinh §5.2, ADR-169) ==================
   // Chuông của operator nhìn MỌI project (Q1). `alerts` mang tenant_id + RLS -> đọc xuyên project chỉ qua BỐN hàm có tên
   // dưới đây (systemTx), CHỈ module alerts (sau OperatorGuard) gọi — gate `operator-alerts` giữ điều này. Ghi (ack) KHÔNG đi đường này: tra tenant của
@@ -499,7 +508,7 @@ export class PrismaService {
       const rows = await tx.$queryRaw<(AlertRow & { cursorAt: string; projectSlug: string; projectName: string })[]>(Prisma.sql`
         SELECT a.id, a.tenant_id AS "tenantId", a.rule, a.severity::text AS severity, a.subject_type::text AS "subjectType",
                a.subject_id AS "subjectId", a.state::text AS state, a.opened_at AS "openedAt", a.last_seen_at AS "lastSeenAt",
-               a.resolved_at AS "resolvedAt", a.facts, a.acknowledged_at AS "acknowledgedAt", a.acknowledged_by AS "acknowledgedBy",
+               a.resolved_at AS "resolvedAt", a.facts, a.acknowledged_at AS "acknowledgedAt", CASE WHEN a.acknowledged_at IS NOT NULL THEN 'hub' END AS "acknowledgedBy", -- Admin S1 (ADR-0277): owner không thấy id admin đã ack
                to_char(a.opened_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS "cursorAt",
                p.slug AS "projectSlug", p.name AS "projectName"
         FROM hub.alerts a

@@ -1,6 +1,6 @@
 {
   "id": "P-AU-13",
-  "claim": "Operator vào project người khác luôn để lại audit operator.access",
+  "claim": "Admin vào project người khác luôn để lại dòng project.view ở admin_audit_log (không ghi audit_logs của tenant)",
   "file": "apps/hub-api/src/modules/console/project-scope.guard.ts",
   "find": "    if (scope.viaOperator) {",
   "replace": "    if (false) {",
@@ -8,5 +8,6 @@
     "[AU:UA21]"
   ],
   "layer": "L0",
-  "testFile": "apps/hub-api/test/auth-scope.spec.ts"
+  "testFile": "apps/hub-api/test/auth-scope.spec.ts",
+  "note": "Đột biến bỏ cả khối ghi project.view khi viaOperator -> [AU:UA21] (kỳ vọng 1 dòng project.view ở admin_audit_log) phải đỏ. S1 (ADR-0277) thay claim cũ 'ghi operator.access vào audit tenant' — hành vi đó nay là LỖI."
 }

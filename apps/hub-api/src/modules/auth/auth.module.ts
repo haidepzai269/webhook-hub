@@ -13,6 +13,7 @@ import { AUTH_CONFIG, loadAuthConfig } from './auth-config';
 import { AuthRateLimiter } from './rate-limit';
 import { RedisService } from '../redis/redis.service';
 import { createMailSender, MAIL_SENDER } from '@hub/common';
+import { AdminAuditModule } from '../admin/admin-audit.module';
 import { EmailFilterService, loadEmailFilterConfig } from './email-filter.service';
 
 /**
@@ -20,7 +21,7 @@ import { EmailFilterService, loadEmailFilterConfig } from './email-filter.servic
  * tường minh (tokens.ts) — access token, vé socket dùng khoá KHÁC nhau. Bí mật kiểm lúc bootstrap (main.ts).
  */
 @Module({
-  imports: [JwtModule.register({})],
+  imports: [JwtModule.register({}), AdminAuditModule],
   controllers: [AuthController],
   providers: [
     { provide: AUTH_CONFIG, useFactory: () => loadAuthConfig() },

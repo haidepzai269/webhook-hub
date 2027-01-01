@@ -1,4 +1,5 @@
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, Optional } from '@nestjs/common';
+import { AdminAuditService } from '../admin/admin-audit.service';
 import { CurrentTenant } from '../auth/current-tenant.decorator';
 import { ProjectScopeGuard } from '../console/project-scope.guard';
 import { FlowService } from './flow.service';
@@ -11,10 +12,25 @@ import { FlowService } from './flow.service';
  */
 @Injectable()
 export class FlowProjectScopeGuard implements CanActivate {
-  constructor(private readonly flow: FlowService) {}
+  private inner?: ProjectScopeGuard;
+
+  /**
+   * Admin S1: guard bọc dựng MỘT lần (không mỗi request) và dùng CHUNG `AdminAuditService` của app — cửa sổ gộp
+   * `project.view` ở trong Map của service; dựng lại mỗi request thì mỗi request của admin ghi một dòng.
+   */
+  constructor(
+    private readonly flow: FlowService,
+    @Optional() adminAudit?: AdminAuditService,
+  ) {
+    this.adminAudit = adminAudit;
+  }
+
+  private readonly adminAudit?: AdminAuditService;
 
   canActivate(context: ExecutionContext): Promise<boolean> {
-    return new ProjectScopeGuard(this.flow.prisma).canActivate(context);
+    // Lười: PrismaService của flow được mượn qua ModuleRef lúc gọi đầu, không lúc dựng.
+    this.inner ??= new ProjectScopeGuard(this.flow.prisma, undefined, this.adminAudit);
+    return this.inner.canActivate(context);
   }
 }
 

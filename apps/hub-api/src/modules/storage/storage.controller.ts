@@ -3,6 +3,7 @@ import { PrismaService } from '@hub/database';
 import { resolveStorageAutoCleanEnabled, resolveStorageLockEnabled } from '@hub/common';
 import { SessionGuard } from '../auth/session.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
+import { AuditActor } from '../auth/audit-actor';
 import { ProjectScopeGuard } from '../console/project-scope.guard';
 import { RequireScope } from '../service-api/require-scope.decorator';
 import { StorageFlags, applySuggestion, createCleanJob, getCleanJob, getStorageEmail, getStorageOverview, getStoragePolicies, putStorageEmail, putStoragePolicies } from './storage-api';
@@ -29,7 +30,7 @@ export class StorageController {
   @Post('storage/clean')
   @HttpCode(202)
   @RequireScope('storage:write')
-  clean(@Param('projectId') projectId: string, @CurrentUser() actor: string, @Body() body: unknown) {
+  clean(@Param('projectId') projectId: string, @AuditActor() actor: string, @Body() body: unknown) {
     return createCleanJob(this.prisma, projectId, body, actor);
   }
 
@@ -37,7 +38,7 @@ export class StorageController {
   @Post('storage/suggestions/:suggestionId/apply')
   @HttpCode(202)
   @RequireScope('storage:write')
-  apply(@Param('projectId') projectId: string, @Param('suggestionId') suggestionId: string, @CurrentUser() actor: string) {
+  apply(@Param('projectId') projectId: string, @Param('suggestionId') suggestionId: string, @AuditActor() actor: string) {
     return applySuggestion(this.prisma, projectId, suggestionId, actor);
   }
 
@@ -50,7 +51,7 @@ export class StorageController {
 
   @Put('storage/policies')
   @RequireScope('storage:write')
-  putPolicies(@Param('projectId') projectId: string, @CurrentUser() actor: string, @Body() body: unknown) {
+  putPolicies(@Param('projectId') projectId: string, @AuditActor() actor: string, @Body() body: unknown) {
     return putStoragePolicies(this.prisma, projectId, body, actor, this.flags);
   }
 
