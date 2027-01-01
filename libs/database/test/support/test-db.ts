@@ -41,3 +41,23 @@ export async function purgeAdminAuditForTestUsers(owner: PrismaClient, userIds: 
     owner.$executeRawUnsafe('ALTER TABLE hub.admin_audit_log ENABLE TRIGGER USER'),
   ]);
 }
+
+/** PID backend Postgres của transaction `tx` (để biết ai đang giữ khoá). */
+export async function backendPid(tx: Pick<PrismaClient, '$queryRaw'>): Promise<number> {
+  const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+  return pid;
+}
+
+/**
+ * Chờ tới khi có backend bị CHÍNH `holderPid` chặn (`pg_blocking_pids`) — không đếm "ai đó trong DB đang đợi khoá", vì
+ * test chạy song song có thể mở cổng sớm và làm test xanh giả. Trả `false` khi `done()` xong trước hoặc hết ~5 s mà chưa
+ * thấy; test PHẢI assert `true`.
+ */
+export async function untilBlockedBy(watcher: PrismaClient, holderPid: number, done: () => boolean): Promise<boolean> {
+  for (let i = 0; i < 100 && !done(); i++) {
+    const [{ n }] = await watcher.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
+    if (n > 0) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
+}
