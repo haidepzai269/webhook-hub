@@ -1,5 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { DEFAULT_EMAIL_RULES } from '@hub/common';
+import { TenantScopedRepository } from './tenant-scoped.repository';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -142,22 +143,35 @@ export class IdentityRepository {
   }
 
   /**
-   * Seed (SPEC-auth §5.1): operator từ env. Tạo nếu chưa có; đã có thì CHỈ bảo đảm `isOperator` + đã xác minh,
-   * KHÔNG ghi đè mật khẩu (operator có thể đã đổi mật khẩu qua API — seed chạy mỗi lần khởi động).
-   * ADR-289: user CÓ SẴN được thăng cấp THẬT thì thu hồi mọi phiên trong cùng transaction.
+   * Seed (SPEC-auth §5.1): operator từ env. Tạo nếu chưa có. Đã có thì quyết DƯỚI khoá dòng user, trong một transaction:
+   * - email CHƯA xác minh: chưa ai chứng minh sở hữu hộp thư, mật khẩu đang có là của "ai đó đã đăng ký" -> nhận lại tài
+   *   khoản (`claimAccount`): mật khẩu từ env, xoá dấu vết người trước, rồi thăng cấp;
+   * - đã xác minh: KHÔNG ghi đè mật khẩu (operator có thể đã đổi qua API — seed chạy mỗi lần khởi động), chỉ thăng cấp
+   *   và thu hồi phiên khi thăng cấp THẬT (ADR-289).
    */
   async ensureOperator(data: { email: string; name: string; passwordHash: string }, now = new Date()) {
-    const existing = await this.db.user.findUnique({ where: { email: data.email } });
+    let existing = await this.db.user.findUnique({ where: { email: data.email } });
     if (!existing) {
-      return this.db.user.create({ data: { ...data, isOperator: true, emailVerifiedAt: now } });
+      // `skipDuplicates`: seed song song / người khác vừa đăng ký email này -> không lỗi, đọc lại rồi xét như tài khoản có sẵn.
+      await this.db.user.createMany({ data: [{ ...data, isOperator: true, emailVerifiedAt: now }], skipDuplicates: true });
+      existing = await this.db.user.findUniqueOrThrow({ where: { email: data.email } });
     }
     if (existing.isOperator && existing.emailVerifiedAt) return existing;
+    const { id } = existing;
     return this.atomically(async (db) => {
-      // UPDATE có điều kiện: hai tiến trình seed song song chỉ một bên "thăng cấp thật".
-      const { count } = await db.user.updateMany({ where: { id: existing.id, isOperator: false }, data: { isOperator: true } });
-      await db.user.updateMany({ where: { id: existing.id, emailVerifiedAt: null }, data: { emailVerifiedAt: now } });
-      if (count > 0) await new IdentityRepository(db).revokeUserSessions(existing.id, 'operator_promoted', now);
-      return db.user.findUniqueOrThrow({ where: { id: existing.id } });
+      const idn = new IdentityRepository(db);
+      await idn.lockUserForRevocation(id);
+      // Câu đọc RIÊNG sau khi có khoá: thấy việc xác minh / seed khác vừa commit.
+      const current = await db.user.findUniqueOrThrow({ where: { id } });
+      if (!current.emailVerifiedAt) {
+        await idn.claimAccount(id, data.email, data.passwordHash, data.name, 'operator_claimed', now);
+        await db.user.update({ where: { id }, data: { isOperator: true } });
+        await idn.recordAuthAudit({ userId: id, action: 'user.account_claimed', meta: { via: 'seed' } });
+      } else if (!current.isOperator) {
+        await db.user.update({ where: { id }, data: { isOperator: true } });
+        await idn.revokeUserSessions(id, 'operator_promoted', now);
+      }
+      return db.user.findUniqueOrThrow({ where: { id } });
     });
   }
 
@@ -354,9 +368,10 @@ export class IdentityRepository {
    * ADR-289: CHỈ gọi trong transaction, TRƯỚC khi tạo / xoay phiên (và trước khi khoá dòng phiên — thứ tự khoá user ->
    * session, khớp thăng cấp admin và đổi mật khẩu). `FOR SHARE` chờ lượt đang sửa dòng user rồi đọc bản mới nhất.
    */
-  async lockUserForSession(userId: string): Promise<{ isOperator: boolean } | null> {
-    const rows = await this.db.$queryRaw<{ isOperator: boolean }[]>`
-      SELECT is_operator AS "isOperator" FROM hub.users WHERE id = ${userId}::uuid FOR SHARE`;
+  async lockUserForSession(userId: string): Promise<{ isOperator: boolean; passwordHash: string | null; emailVerifiedAt: Date | null } | null> {
+    const rows = await this.db.$queryRaw<{ isOperator: boolean; passwordHash: string | null; emailVerifiedAt: Date | null }[]>`
+      SELECT is_operator AS "isOperator", password_hash AS "passwordHash", email_verified_at AS "emailVerifiedAt"
+      FROM hub.users WHERE id = ${userId}::uuid FOR SHARE`;
     return rows[0] ?? null;
   }
 
@@ -366,8 +381,10 @@ export class IdentityRepository {
    * lệnh RIÊNG, snapshot mới) mới nhìn thấy phiên của chúng. Không chặn `FOR KEY SHARE` của khoá ngoại.
    * Không nâng từ `FOR SHARE` lên khoá này trong cùng transaction: hai lượt cùng nâng là deadlock.
    */
-  async lockUserForRevocation(userId: string): Promise<void> {
-    await this.db.$queryRaw`SELECT 1 FROM hub.users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
+  async lockUserForRevocation(userId: string): Promise<{ passwordHash: string | null } | null> {
+    const rows = await this.db.$queryRaw<{ passwordHash: string | null }[]>`
+      SELECT password_hash AS "passwordHash" FROM hub.users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
+    return rows[0] ?? null;
   }
 
   /** Đọc KHÔNG khoá, chỉ để biết phải khoá user nào trước `lockSessionByTokenHash`. */
@@ -471,6 +488,21 @@ export class IdentityRepository {
     const sole: string[] = [];
     for (const { tenantId } of mine) if ((await this.db.projectMember.count({ where: { tenantId } })) === 1) sole.push(tenantId);
     return sole;
+  }
+
+  /**
+   * N-1 (ADR-121): người chứng minh hộp thư nhận tài khoản: mật khẩu MỚI + xác minh + xoá dấu vết của người nắm tài khoản
+   * trước đó (`resetClaimedAccount`) + thu hồi key của project chỉ mình user là thành viên. Một transaction; dùng chung
+   * cho hub-api và seed admin.
+   */
+  async claimAccount(userId: string, email: string, passwordHash: string | null, name: string, reason: string, at: Date): Promise<void> {
+    await this.atomically(async (db) => {
+      const idn = new IdentityRepository(db);
+      await idn.updatePassword(userId, passwordHash, at);
+      await idn.setEmailVerified(userId, at);
+      const sole = await idn.resetClaimedAccount(userId, email, name, reason, at);
+      for (const pid of sole) await new TenantScopedRepository(db, pid).revokeAllApiKeys(at);
+    });
   }
 
   setEmailVerified(userId: string, at: Date) {

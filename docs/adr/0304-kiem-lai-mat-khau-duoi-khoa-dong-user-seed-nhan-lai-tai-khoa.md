@@ -1,0 +1,7 @@
+# ADR-304 — Kiểm lại mật khẩu dưới khoá dòng user; seed nhận lại tài khoản admin chưa xác minh (2027-01-01)
+
+**Vấn đề:** đăng nhập và đổi mật khẩu so bcrypt ngoài transaction: đổi / đặt lại mật khẩu commit xen giữa thì mật khẩu CŨ vẫn ra phiên sống (test DB: 27/120 lượt; ADR-0298 để ngỏ) hoặc ghi đè mật khẩu vừa đặt lại. Seed `OPERATOR_EMAIL` gặp email bị đăng ký trước, chưa xác minh, thì cấp admin nhưng giữ mật khẩu của người đăng ký.
+
+**Chọn (chủ đề tài: mọi phiên kiểu này phải bị đá):** (1) `issueSession` nhận hash đã so, đối chiếu (`timingSafeEqual`) với `password_hash` đọc dưới `FOR SHARE`; lệch -> 401 `invalid_credentials` như sai mật khẩu, audit `login_failed`, không trả suất rate limit; luật chưa-xác-minh cũng xét trên bản đọc dưới khoá. Không bcrypt trong transaction. (2) `changePassword` khoá `FOR NO KEY UPDATE`, kiểm phiên đang gọi còn sống (401 `session_expired`) và hash chưa đổi (401 `invalid_credentials`) rồi mới ghi. (3) `ensureOperator` xét dưới khoá: `email_verified_at` NULL -> `claimAccount` (chuyển xuống `IdentityRepository`, hub-api và seed dùng chung) với mật khẩu từ env; đã xác minh -> giữ mật khẩu. Thứ tự khoá không đổi: user -> session.
+
+**Đánh đổi:** người đăng nhập đúng lúc mật khẩu đang đổi nhận 401 và tốn một lượt trong 5 lượt sai. Admin chưa xác minh (chỉ có thể do SQL tay) sẽ bị đặt lại mật khẩu theo env. Claim giữ nguyên project của người đăng ký trước (thu hồi API key, KHÔNG xoá đích / secret nguồn). `promoteOperator` đòi email đã xác minh nên không cần sửa.

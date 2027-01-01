@@ -218,7 +218,7 @@ model AuthAudit {                       // sự kiện cấp user, không thuộ
 
 - Khoá ngoại: `project_members → users ON DELETE CASCADE`, `project_members → projects ON DELETE CASCADE`, `auth_sessions → users CASCADE`.
 - **Bảng danh tính** (`users`, `project_members`, `auth_sessions`, `email_tokens`, `auth_audit`, `projects`, `api_keys`) **không** đi qua `TenantScopedRepository`. Lý do: chúng được tra *trước khi* biết tenant. Truy cập qua **một** lớp `IdentityRepository` (`libs/database/src/identity.repository.ts`) với các hàm có tên rõ ràng. Mỗi hàm mới phải có unit test.
-- **Dữ liệu cũ:** seed tạo operator từ `OPERATOR_EMAIL` + `OPERATOR_PASSWORD_HASH`, `email_verified_at = now()`, rồi thêm membership `owner` của project `default`. Không mất dữ liệu nào.
+- **Dữ liệu cũ:** seed tạo operator từ `OPERATOR_EMAIL` + `OPERATOR_PASSWORD_HASH`, `email_verified_at = now()`, rồi thêm membership `owner` của project `default`. Không mất dữ liệu nào. **Email đó đã có sẵn nhưng CHƯA xác minh (ADR-304):** seed coi là nhận lại tài khoản: đặt mật khẩu từ env, xoá dấu vết người đăng ký trước (tên, githubId, googleSub, lời mời và token email chờ, mọi phiên, API key của project chỉ mình họ là thành viên) rồi mới thăng cấp. Đã xác minh thì không ghi đè mật khẩu.
 
 ### 5.2 Mật khẩu, email, chống dò
 
@@ -260,6 +260,8 @@ model AuthAudit {                       // sự kiện cấp user, không thuộ
 | Operator khoá user (tuỳ chọn) | mọi session |
 
 **Thứ tự khoá (ADR-0298):** mọi thao tác thu hồi session, và `POST /auth/refresh`, khoá dòng `users` (`FOR NO KEY UPDATE`) TRƯỚC khi đụng `auth_sessions`; chỗ tạo session khoá `FOR SHARE` (ADR-289). Nhờ vậy lượt refresh đang dở không lọt qua lệnh thu hồi.
+
+**Mật khẩu đã so phải còn đúng lúc dùng (ADR-304):** bcrypt chạy ngoài transaction. Đăng nhập đối chiếu hash đã so với `password_hash` đọc dưới `FOR SHARE`; lệch → 401 `invalid_credentials` (như sai mật khẩu, audit `auth.login_failed`, tính một lần sai). Đổi mật khẩu kiểm lại dưới `FOR NO KEY UPDATE`: phiên đang gọi còn sống (không thì 401 `session_expired`) và hash chưa đổi (không thì 401 `invalid_credentials`).
 
 Dọn dẹp: `CleanupJob` sẵn có của hub-worker xoá `auth_sessions` hết hạn quá 30 ngày và `email_tokens` hết hạn quá 7 ngày. **Mở rộng job sẵn có**, không tạo job mới (DINH-CHINH §2 dòng 7).
 
