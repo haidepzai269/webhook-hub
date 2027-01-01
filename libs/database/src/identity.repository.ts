@@ -436,12 +436,12 @@ export class IdentityRepository {
     });
   }
 
-  /** Thu hồi mọi session của user, trừ `exceptId` (đổi mật khẩu giữ phiên hiện tại). */
-  async revokeUserSessions(userId: string, reason: string, at: Date, exceptId?: string): Promise<number> {
+  /** Thu hồi mọi session của user, trừ `except` (đổi mật khẩu giữ máy đang đổi: cả family, xem `changePassword`). */
+  async revokeUserSessions(userId: string, reason: string, at: Date, except?: { id: string } | { familyId: string }): Promise<number> {
     return this.atomically(async (db) => {
       await new IdentityRepository(db).lockUserForRevocation(userId);
       const r = await db.authSession.updateMany({
-        where: { userId, revokedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) },
+        where: { userId, revokedAt: null, ...(except ? { NOT: except } : {}) },
         data: { revokedAt: at, revokeReason: reason },
       });
       return r.count;

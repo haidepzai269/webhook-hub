@@ -239,9 +239,18 @@ export class AuthService {
       throw new TooManyAttempts(lock.retryAfterS);
     }
 
-    const user = email ? await this.store.identity().findUserByEmail(email) : null;
+    // Lỗi hạ tầng (DB, bcrypt) không phải "lần sai": trả lại suất vừa đếm, không thì 5 lỗi DB khoá người gõ đúng.
+    const orRelease = async <T>(work: () => Promise<T>): Promise<T> => {
+      try {
+        return await work();
+      } catch (e) {
+        await this.limiter.release(emailKey);
+        throw e;
+      }
+    };
+    const user = email ? await orRelease(() => this.store.identity().findUserByEmail(email)) : null;
     // Luôn chạy bcrypt.compare (hash giả khi không có user / user chỉ có GitHub) — cùng thời gian, cùng body.
-    const ok = await verifyPassword(password, user?.passwordHash ?? null);
+    const ok = await orRelease(() => verifyPassword(password, user?.passwordHash ?? null));
     // R-6 (ADR-120): tài khoản mật khẩu CHƯA xác minh email không đăng nhập được — CÙNG 401 với sai mật khẩu
     // (nếu không, đăng ký + đăng nhập vẫn dò ra email nào đã có tài khoản). Link xác minh trong mail đăng nhập luôn.
     const reject = async (userId: string | null, action: 'auth.login_failed' | 'auth.login_unverified') => {
@@ -448,11 +457,12 @@ export class AuthService {
     await this.audit(row.userId, 'password.reset', ctx.ip);
   }
 
-  /** `POST /auth/change-password` — đúng mật khẩu hiện tại; thu hồi mọi session TRỪ phiên hiện tại (§5.3). */
+  /** `POST /auth/change-password` — đúng mật khẩu hiện tại; thu hồi mọi session TRỪ cả family của phiên hiện tại (§5.3). */
   async changePassword(p: UserPrincipal, input: { currentPassword?: unknown; password?: unknown }, ctx: ReqCtx): Promise<void> {
     const user = await this.store.identity().findUserById(p.id);
     if (!user) throw authError(HttpStatus.UNAUTHORIZED, 'session_expired');
     const current = typeof input?.currentPassword === 'string' ? input.currentPassword : '';
+    const startedAt = this.now(); // trước bcrypt: mốc để nhận ra phiên gọi vừa được CHÍNH máy này xoay
     if (!(await verifyPassword(current, user.passwordHash))) throw authError(HttpStatus.UNAUTHORIZED, 'invalid_credentials');
     const password = typeof input?.password === 'string' ? input.password : '';
     this.assertPassword(password, user.email);
@@ -462,10 +472,14 @@ export class AuthService {
       const idn = this.store.identity(tx);
       // Khoá dòng user TRƯỚC rồi mới kiểm lại: mật khẩu vừa so và phiên đang gọi có thể đã bị đổi / thu hồi.
       const locked = await idn.lockUserForRevocation(user.id);
-      if (!(await idn.findLiveSessionWithUser(p.sessionId, now))) throw authError(HttpStatus.UNAUTHORIZED, 'session_expired');
+      const mine = await idn.findLiveSessionWithUser(p.sessionId, now);
+      if (!mine) throw authError(HttpStatus.UNAUTHORIZED, 'session_expired');
       if (!sameHash(user.passwordHash, locked?.passwordHash ?? null)) throw authError(HttpStatus.UNAUTHORIZED, 'invalid_credentials');
       await idn.updatePassword(user.id, passwordHash, now);
-      await idn.revokeUserSessions(user.id, 'password_changed', now, p.sessionId);
+      // Giữ CẢ family của máy đang đổi: nó có thể vừa refresh trong lúc bcrypt chạy. Trừ khi phiên gọi đã bị xoay từ
+      // trước request quá cửa sổ hai tab: dòng mới có thể của kẻ trộm token -> chỉ giữ đúng phiên gọi.
+      const stale = !!mine.rotatedAt && startedAt.getTime() - mine.rotatedAt.getTime() > REFRESH_RACE_WINDOW_MS;
+      await idn.revokeUserSessions(user.id, 'password_changed', now, stale ? { id: mine.id } : { familyId: mine.familyId });
     });
     notifyAccessRevoked(user.id);
     await this.audit(user.id, 'password.changed', ctx.ip);

@@ -254,14 +254,14 @@ model AuthAudit {                       // sự kiện cấp user, không thuộ
 |---|---|
 | `POST /auth/logout` | session hiện tại |
 | `POST /auth/logout-all` | mọi session của user |
-| Đổi mật khẩu | mọi session **trừ** session hiện tại |
+| Đổi mật khẩu | mọi session **trừ cả family** của session hiện tại (máy đang đổi giữ đăng nhập kể cả khi vừa refresh, ADR-304) |
 | Reset mật khẩu qua email | **mọi** session |
 | Bị xoá khỏi project | không thu hồi session; request tiếp theo vào project đó → 404 (§5.6) |
 | Operator khoá user (tuỳ chọn) | mọi session |
 
 **Thứ tự khoá (ADR-0298):** mọi thao tác thu hồi session, và `POST /auth/refresh`, khoá dòng `users` (`FOR NO KEY UPDATE`) TRƯỚC khi đụng `auth_sessions`; chỗ tạo session khoá `FOR SHARE` (ADR-289). Nhờ vậy lượt refresh đang dở không lọt qua lệnh thu hồi.
 
-**Mật khẩu đã so phải còn đúng lúc dùng (ADR-304):** bcrypt chạy ngoài transaction. Đăng nhập đối chiếu hash đã so với `password_hash` đọc dưới `FOR SHARE`; lệch → 401 `invalid_credentials` (như sai mật khẩu, audit `auth.login_failed`, tính một lần sai). Đổi mật khẩu kiểm lại dưới `FOR NO KEY UPDATE`: phiên đang gọi còn sống (không thì 401 `session_expired`) và hash chưa đổi (không thì 401 `invalid_credentials`).
+**Mật khẩu đã so phải còn đúng lúc dùng (ADR-304):** bcrypt chạy ngoài transaction. Đăng nhập đối chiếu hash đã so với `password_hash` đọc dưới `FOR SHARE`; lệch → 401 `invalid_credentials` (như sai mật khẩu, audit `auth.login_failed`, tính một lần sai). Đổi mật khẩu kiểm lại dưới `FOR NO KEY UPDATE`: phiên đang gọi còn sống (không thì 401 `session_expired`) và hash chưa đổi (không thì 401 `invalid_credentials`). Giữ lại cả family của phiên đang gọi; riêng khi phiên đó đã bị xoay từ trước request quá 5 giây (người khác có thể đang cầm dòng mới) thì chỉ giữ đúng dòng đang gọi. Lỗi hạ tầng lúc đăng nhập không tính vào 5 lần sai.
 
 Dọn dẹp: `CleanupJob` sẵn có của hub-worker xoá `auth_sessions` hết hạn quá 30 ngày và `email_tokens` hết hạn quá 7 ngày. **Mở rộng job sẵn có**, không tạo job mới (DINH-CHINH §2 dòng 7).
 

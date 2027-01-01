@@ -357,9 +357,9 @@
     },
     {
       "ns": "AU",
-      "codes": "SP1-SP4",
+      "codes": "SP1-SP6",
       "requireTest": true,
-      "note": "Mật khẩu cũ đua với đổi mật khẩu (ADR-304): SP1 đăng nhập kiểm lại hash + luật chưa-xác-minh dưới khoá · SP2 đổi mật khẩu kiểm lại phiên + hash dưới khoá · SP3 vòng đua nhiều lượt · SP4 seed admin nhận lại tài khoản chưa xác minh. Test L1 apps/hub-api/test/stale-password-db.spec.ts."
+      "note": "Mật khẩu cũ đua với đổi mật khẩu (ADR-304): SP1 đăng nhập kiểm lại hash + luật chưa-xác-minh dưới khoá · SP2 đổi mật khẩu kiểm lại phiên + hash dưới khoá · SP3 vòng đua nhiều lượt · SP4 seed admin nhận lại tài khoản chưa xác minh · SP5 máy đổi mật khẩu giữ cả family · SP6 lỗi hạ tầng không ăn hạn mức đăng nhập. Test L1 apps/hub-api/test/stale-password-db.spec.ts."
     },
     {
       "ns": "BP",

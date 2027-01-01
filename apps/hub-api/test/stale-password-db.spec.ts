@@ -249,6 +249,133 @@ describeDb('Mật khẩu cũ đua với đổi mật khẩu; seed admin nhận l
     expect(survived).toBe(0);
   }, 180_000);
 
+  it('[AU:SP2] (phần e) transaction reset đang GIỮ khoá (chưa commit) lúc đổi mật khẩu -> chờ rồi 401, không ghi đè mật khẩu mới', async () => {
+    const u = await makeUser('change-locked');
+    const { auth } = service();
+    const s = await auth.issueSession(u.id, null, null, ctx);
+    const updated = gate<number>();
+    const release = gate();
+    const resetHash = await realHash(NEW, 4);
+    const holding = app.$transaction(
+      async (tx) => {
+        const idn = new IdentityRepository(tx);
+        await idn.updatePassword(u.id, resetHash, new Date());
+        await idn.revokeUserSessions(u.id, 'password_reset', new Date());
+        updated.open(await backendPid(tx));
+        await release.wait;
+      },
+      { timeout: 20_000 },
+    );
+    const holder = await updated.wait;
+    let done = false;
+    const result = outcome(auth.changePassword(me(u.id, s.sessionId), { currentPassword: OLD, password: 'cua-ke-gian-2027-x' }, ctx)).finally(() => (done = true));
+    const blocked = await untilBlockedBy(watcher, holder, () => done);
+    release.open();
+    await holding;
+    expect(blocked).toBe(true);
+    expect(await result).toBe('session_expired');
+    expect((await owner.user.findUniqueOrThrow({ where: { id: u.id } })).passwordHash).toBe(resetHash);
+    expect(await live(u.id)).toBe(0);
+  }, 30_000);
+
+  // ------------------------------------------------------------------ máy đổi mật khẩu giữ đăng nhập (cả family)
+
+  const refreshOf = (auth: AuthService, s: { refreshToken: string; csrfToken: string }) => auth.refresh(s.refreshToken, s.csrfToken, s.csrfToken, ctx);
+
+  it('[AU:SP5] (phần a) máy đổi tự refresh giữa lúc so và lúc ghi -> token MỚI vẫn dùng được, socket của family còn, máy khác bị đăng xuất', async () => {
+    const u = await makeUser('keep-refresh');
+    const { auth } = service();
+    const s1 = await auth.issueSession(u.id, null, null, ctx);
+    const other = await auth.issueSession(u.id, null, null, ctx);
+    const pause = pauseAfterCompare();
+    const change = outcome(auth.changePassword(me(u.id, s1.sessionId), { currentPassword: OLD, password: NEW }, ctx));
+    await pause.compared;
+    const s2 = await refreshOf(auth, s1);
+    pause.release();
+    expect(await change).toBe('ok');
+    const { live: sockets } = await new IdentityRepository(app).socketAccess([s1.sessionId, s2.sessionId, other.sessionId], [], new Date());
+    expect([...sockets.keys()].sort()).toEqual([s1.sessionId, s2.sessionId].sort());
+    expect(await outcome(refreshOf(auth, s2))).toBe('ok');
+    expect(await outcome(refreshOf(auth, other))).toBe('session_expired');
+  }, 30_000);
+
+  it('[AU:SP5] (phần b) nhiều lượt Promise.all đổi mật khẩu + refresh của cùng máy -> lượt nào cũng còn đăng nhập', async () => {
+    const u = await makeUser('keep-loop');
+    const { auth } = service();
+    const rounds = Number(process.env.SESSION_RACE_ROUNDS || 60);
+    let loggedOut = 0;
+    let othersLeft = 0;
+    for (let i = 0; i < rounds; i++) {
+      const [from, to] = i % 2 ? [NEW, OLD] : [OLD, NEW];
+      const s1 = await auth.issueSession(u.id, null, null, ctx);
+      const other = await auth.issueSession(u.id, null, null, ctx);
+      const later = new Promise<void>((r) => setTimeout(r, i % 12));
+      const [, s2] = await Promise.all([
+        auth.changePassword(me(u.id, s1.sessionId), { currentPassword: from, password: to }, ctx),
+        later.then(() => refreshOf(auth, s1)),
+      ]);
+      if ((await outcome(refreshOf(auth, s2))) !== 'ok') loggedOut++;
+      if ((await outcome(refreshOf(auth, other))) === 'ok') othersLeft++;
+      await owner.authSession.updateMany({ where: { userId: u.id }, data: { revokedAt: new Date() } });
+    }
+    process.stdout.write(`vòng đổi mật khẩu + refresh: ${rounds} lượt, máy đổi bị đăng xuất ${loggedOut}, máy khác còn ${othersLeft}\n`);
+    expect({ loggedOut, othersLeft }).toEqual({ loggedOut: 0, othersLeft: 0 });
+  }, 180_000);
+
+  it('[AU:SP5] (phần c) phiên gọi đã bị NGƯỜI KHÁC xoay từ lâu (token bị trộm, access cũ còn hạn) -> phiên kia bị thu hồi', async () => {
+    const u = await makeUser('keep-stolen');
+    const { auth } = service();
+    const s1 = await auth.issueSession(u.id, null, null, ctx);
+    const stolen = await refreshOf(auth, s1);
+    await owner.authSession.update({ where: { id: s1.sessionId }, data: { rotatedAt: new Date(Date.now() - 60_000) } });
+    await auth.changePassword(me(u.id, s1.sessionId), { currentPassword: OLD, password: NEW }, ctx);
+    expect(await outcome(refreshOf(auth, stolen))).toBe('session_expired');
+  }, 30_000);
+
+  // ------------------------------------------------------------------ lỗi hạ tầng không tính là lần sai
+
+  /** Redis chết -> limiter đếm THẬT trong bộ nhớ (noRedis ở trên luôn trả 1). */
+  const countingService = () => {
+    let failTx = false;
+    let failRead = false;
+    const store: any = {
+      $transaction: (fn: any) => (failTx ? Promise.reject(new Error('db-down')) : svc.$transaction(fn)),
+      identity: (tx?: any) => {
+        const repo = svc.identity(tx);
+        if (failRead) repo.findUserByEmail = (() => Promise.reject(new Error('db-down'))) as any;
+        return repo;
+      },
+    };
+    const down: RateLimitRedis = { eval: async () => Promise.reject(new Error('redis-down')) };
+    const auth = new AuthService(store, new JwtService({}), cfg, new AuthRateLimiter(down));
+    const fail = (stage: 'read' | 'compare' | 'issue') => {
+      failRead = stage === 'read';
+      failTx = stage === 'issue';
+      if (stage === 'compare') bcryptImpl.compare = async () => Promise.reject(new Error('db-down'));
+    };
+    const heal = () => {
+      failRead = failTx = false;
+      bcryptImpl.compare = realCompare;
+    };
+    return { auth, fail, heal };
+  };
+
+  it.each(['read', 'compare', 'issue'] as const)('[AU:SP6] (phần a) lỗi hạ tầng ở bước %s không ăn hạn mức: sau 6 lỗi, mật khẩu đúng vẫn đăng nhập được', async (stage) => {
+    const u = await makeUser(`limit-${stage}`);
+    const { auth, fail, heal } = countingService();
+    fail(stage);
+    for (let i = 0; i < 6; i++) await expect(auth.login({ email: u.email, password: OLD }, ctx)).rejects.toThrow('db-down');
+    heal();
+    expect(await outcome(auth.login({ email: u.email, password: OLD }, ctx))).toBe('ok');
+  }, 30_000);
+
+  it('[AU:SP6] (phần b) sai mật khẩu vẫn bị đếm: lần thứ sáu bị chặn', async () => {
+    const u = await makeUser('limit-wrong');
+    const { auth } = countingService();
+    for (let i = 0; i < 5; i++) expect(await outcome(auth.login({ email: u.email, password: 'sai-bet-2026-xx' }, ctx))).toBe('invalid_credentials');
+    expect(await outcome(auth.login({ email: u.email, password: OLD }, ctx))).toBe('too_many_attempts');
+  }, 30_000);
+
   // ------------------------------------------------------------------ seed admin (OPERATOR_EMAIL)
 
   /** Người đăng ký chiếm trước email admin: chưa xác minh, kèm mọi thứ họ có thể để lại. */
