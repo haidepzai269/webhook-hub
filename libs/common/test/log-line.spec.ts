@@ -180,3 +180,22 @@ describe('env: ngưỡng + lấy mẫu + cold start (Admin chốt 2026-10-18)', 
     resetColdStartForTest();
   });
 });
+
+describe('slow.relay_lag — chỉ trừ đúng phần relay vừa cố ý ngủ ở lượt đó (ADR-299)', () => {
+  const line = (lag: number, relayIdleMs?: number) =>
+    buildCanonical(base({ svc: 'hub-worker', msg: 'normalize.done', outcome: 'ok', totalMs: lag + 10, stageMs: { outbox_lag: lag }, relayIdleMs }), TH);
+
+  it('relay không ngủ thêm: ngưỡng y như cũ (3000ms)', () => {
+    expect(line(3100).record.cause).toBe('slow.relay_lag');
+    expect(line(3100, 0).record.cause).toBe('slow.relay_lag');
+  });
+
+  it('vừa ngủ thêm 4500ms: 5100ms không phải chậm; vượt quá phần ngủ hơn ngưỡng mới chậm', () => {
+    expect(line(5100, 4500).record.cause).toBeUndefined();
+    expect(line(7600, 4500).record.cause).toBe('slow.relay_lag');
+  });
+
+  it('outbox_lag và total_ms trong log vẫn là số thật', () => {
+    expect(line(5100, 4500).record).toMatchObject({ total_ms: 5110, stage_ms: { outbox_lag: 5100 } });
+  });
+});
