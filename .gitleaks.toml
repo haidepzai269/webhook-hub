@@ -70,4 +70,7 @@ regexes = [
   # apps/hub-api/test/personal-token-auth-db.spec.ts (MCP, ADR-302) — mật khẩu GIẢ của người dùng test khi đổi/đặt lại
   # mật khẩu (đã xác minh 2027-01-01, chuỗi gõ tay, không phải secret thật).
   '''mat-khau-(cu|moi)-rat-dai-[0-9]{4}''',
+  # apps/hub-api/test/stale-password-db.spec.ts (ADR-305) — mật khẩu GIẢ của "kẻ gian" trong test đua đổi mật khẩu
+  # (đã xác minh 2027-01-01, chuỗi gõ tay, không phải mật khẩu thật).
+  '''cua-ke-gian-2027-x''',
 ]

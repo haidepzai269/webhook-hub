@@ -1,5 +1,7 @@
 import {
+  ADMIN_AUDIT_PARAMS,
   ageRange,
+  ALERT_PARAMS,
   AUDIT_PARAMS,
   clearParams,
   DELIVERY_PARAMS,
@@ -34,6 +36,15 @@ describe("list-url — bộ lọc + cursor trên URL", () => {
     });
     expect(readParams(new URLSearchParams("type=payment.*&q=01JA&status=failed"), EXECUTION_PARAMS)).toEqual({ type: "payment.*", q: "01JA", status: "failed" });
     expect(readParams(new URLSearchParams("logProvider=payos&logProbes=hide&logStatus=nope"), EVENT_LOG_PARAMS)).toEqual({ logProvider: "payos", logProbes: "hide" });
+  });
+
+  it("readParams: URL gõ tay có cả before lẫn after -> chỉ giữ before (API từ chối cặp này, trang sẽ kẹt ở lỗi)", () => {
+    const sp = new URLSearchParams(`before=${CUR}&after=AAAAAAAAAA`);
+    for (const specs of [DELIVERY_PARAMS, DLQ_PARAMS, AUDIT_PARAMS, ADMIN_AUDIT_PARAMS, ALERT_PARAMS]) {
+      expect(readParams(sp, specs)).toEqual({ before: CUR });
+    }
+    // before rác bị bỏ thì after hợp lệ vẫn dùng được
+    expect(readParams(new URLSearchParams(`before=x&after=${CUR}`), ADMIN_AUDIT_PARAMS)).toEqual({ after: CUR });
   });
 
   it("withFilter: đổi lọc -> BỎ cursor (về trang mới nhất), rỗng = xoá khoá, giữ tham số khác", () => {

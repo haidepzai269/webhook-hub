@@ -11,7 +11,7 @@ Console → menu tài khoản → **Token cá nhân** (`/tokens`) → tạo toke
 | Chỉ đọc | 10 công cụ đọc |
 | Toàn quyền | thêm `replay_delivery` |
 
-Token không bao giờ vượt vai trò của bạn trong project: `viewer` không replay được dù token toàn quyền. Token chỉ hiện **một lần**. Đổi hoặc đặt lại mật khẩu thu hồi mọi token.
+Token không bao giờ vượt vai trò của bạn trong project: `viewer` không replay được dù token toàn quyền. Token chỉ hiện **một lần**. Đổi hoặc đặt lại mật khẩu thu hồi mọi token; được cấp quyền admin cũng vậy (đăng nhập lại rồi tạo token mới). Token của admin không có quyền admin: không vào khu `/admin`, không thấy project mình không là thành viên.
 
 ## 2. Nối Claude Code
 

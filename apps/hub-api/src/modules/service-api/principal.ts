@@ -26,6 +26,8 @@ export interface UserPrincipal {
   token?: { id: string; access: 'read' | 'full' };
   tenantId?: string;
   scopes?: string[];
+  /** Admin S1: đặt bởi `ProjectScopeGuard` khi admin vào project mình KHÔNG là thành viên -> audit tenant ghi `actor='hub'`. */
+  viaOperator?: boolean;
 }
 
 /** Người gọi bằng token cá nhân `whp_` (ADR-302): không phiên (`sessionId` rỗng), không bao giờ là operator. */

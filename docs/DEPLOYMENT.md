@@ -588,6 +588,8 @@ SOCKET_TICKET_SECRET=    # vé Socket.IO 60 giây
 OAUTH_COOKIE_SECRET=     # cookie state/PKCE của GitHub OAuth (AU5)
 OPERATOR_EMAIL=          # operator = root của hub (seed). Deployed không tự seed: chạy `docker-entrypoint.sh seed` một lần
 OPERATOR_PASSWORD_HASH=  # bcrypt cost 12. Render: dán hash nguyên `$` (không phải `$$` — chỉ compose nội suy)
+OPERATOR_EMAILS=         # tuỳ chọn, CSV (ADR-0276): thêm admin — chỉ tài khoản có sẵn + đã xác minh + đã đặt mật khẩu; áp lúc hub-api khởi động; không tự giáng cấp
+ADMIN_LOCKS_ENABLED=1    # hub-api (+ hub-worker): khoá tài khoản/project (S3a, S3b). MẶC ĐỊNH BẬT; 0/false = tắt khẩn cấp rồi restart
 WEB_PUBLIC_URL=          # https://<web>.vercel.app — CORS có credentials, link trong mail, OAuth callback
 MAIL_DRIVER=gmail        # ADR-124: gmail (Gmail API qua HTTPS + OAuth2 — Render free CHẶN cổng SMTP) | resend. AU2. KHÔNG dùng `log` trên deployed (link xác minh/đặt lại mật khẩu sẽ nằm trong log Render)
 RESEND_API_KEY=          # Admin cung cấp. Bẫy: chưa xác minh domain (DNS) thì Resend CHỈ gửi tới email chủ tài khoản

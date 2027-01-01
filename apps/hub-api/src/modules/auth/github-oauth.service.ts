@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '@hub/database';
 import { logger, MAIL_SENDER, MailSender, mailTemplates, maskEmail, normalizeEmail } from '@hub/common';
 import { AUTH_CONFIG, AuthConfig } from './auth-config';
-import { AuthService, ReqCtx } from './auth.service';
+import { AuthService, ReqCtx, OperatorSessionForbidden } from './auth.service';
 import { IssuedSession } from './cookies';
 import { authError } from './auth-errors';
 import { UserPrincipal } from '../service-api/principal';
@@ -121,7 +121,7 @@ export class GithubOAuthService {
     const byGithub = await idn.findUserByGithubId(profile.id);
     if (byGithub) {
       if (byGithub.isOperator) return { redirect: this.web('/login?error=operator_github_forbidden') };
-      return { redirect: this.web('/dashboard'), session: await this.login(byGithub.id, ctx) };
+      return this.signIn(this.web('/dashboard'), byGithub.id, ctx);
     }
     // 2. email trùng user có sẵn
     const byEmail = await idn.findUserByEmail(profile.email);
@@ -137,7 +137,7 @@ export class GithubOAuthService {
       void this.mail
         .send({ to: byEmail.email, ...mailTemplates.githubLinked(byEmail.name) })
         .catch((err) => logger.warn({ err: (err as Error).message, to: maskEmail(byEmail.email) }, 'Gửi mail github.linked thất bại'));
-      return { redirect: this.web('/dashboard'), session: await this.login(byEmail.id, ctx) };
+      return this.signIn(this.web('/dashboard'), byEmail.id, ctx);
     }
     // 3. người mới: email GitHub đã xác minh -> tạo user đã xác minh, không mật khẩu, kèm project đầu tiên (§5.8)
     let created: { userId: string };
@@ -151,7 +151,7 @@ export class GithubOAuthService {
       if ((e as { code?: string })?.code === 'P2002' && retry) return this.match(profile, ctx, false);
       throw e;
     }
-    return { redirect: this.web('/dashboard'), session: await this.login(created.userId, ctx) };
+    return this.signIn(this.web('/dashboard'), created.userId, ctx);
   }
 
   /** `POST /auth/github/unlink`: chỉ khi còn mật khẩu (không tự khoá mình ra ngoài) -> 409 last_login_method. */
@@ -168,8 +168,18 @@ export class GithubOAuthService {
     await idn.recordAuthAudit({ userId: user.id, action: 'github.unlinked', ip: ctx.ip });
   }
 
+  /** Phát phiên; thăng cấp admin xen giữa lúc kiểm `isOperator` và lúc phát -> vẫn bị chặn (ADR-289). */
+  private async signIn(redirect: string, userId: string, ctx: ReqCtx): Promise<CallbackResult> {
+    try {
+      return { redirect, session: await this.login(userId, ctx) };
+    } catch (e) {
+      if (e instanceof OperatorSessionForbidden) return { redirect: this.web('/login?error=operator_github_forbidden') };
+      throw e;
+    }
+  }
+
   private async login(userId: string, ctx: ReqCtx): Promise<IssuedSession> {
-    const s = await this.auth.issueSession(userId, null, null, ctx);
+    const s = await this.auth.issueSession(userId, null, null, ctx, undefined, { forbidOperator: true });
     await this.prisma.identity().recordAuthAudit({ userId, action: 'auth.login_succeeded', ip: ctx.ip, meta: { via: 'github' } });
     return s;
   }

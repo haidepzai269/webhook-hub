@@ -5,6 +5,7 @@ import { SocketTicketService } from '../src/modules/auth/socket-ticket.service';
 import { loadAuthConfig } from '../src/modules/auth/auth-config';
 import { signSocketTicket } from '../src/modules/auth/tokens';
 import { PrismaService } from '@hub/database';
+import { AdminAuditService } from '../src/modules/admin/admin-audit.service';
 
 /**
  * SPEC-auth §5.7 (thay R-5 cũ): socket vào room của project nhờ VÉ — vé chỉ phát khi người gọi qua CÙNG luật
@@ -34,7 +35,7 @@ const connect = (gw: RealtimeGateway, auth: Record<string, unknown>) =>
   });
 
 describe('vé socket theo project (SPEC-auth §5.7)', () => {
-  const tickets = new SocketTicketService(prisma, jwt, cfg);
+  const tickets = new SocketTicketService(prisma, jwt, cfg, new AdminAuditService(prisma));
   const gw = new RealtimeGateway(jwt, cfg, prisma);
 
   it('thành viên xin vé project của mình → socket vào room project đó', async () => {
@@ -85,15 +86,23 @@ describe('vé socket theo project (SPEC-auth §5.7)', () => {
   });
 });
 
-describe('R-13 — vé socket của operator để lại operator.access', () => {
-  it('[AR:R-13] (phần a) operator xin vé project không phải của mình -> audit_logs operator.access của project đó; thành viên thật -> không ghi', async () => {
+describe('R-13 — vé socket của admin để lại project.view (ADR-0277)', () => {
+  it('[AR:R-13] (phần a) admin xin vé project không phải của mình -> project.view ở admin_audit_log, KHÔNG ghi audit_logs của tenant; thành viên thật -> không ghi', async () => {
     const audits: any[] = [];
-    const p2: any = { ...prisma, forTenant: (tenantId: string) => ({ createAuditLog: async (a: any) => void audits.push({ tenantId, ...a }) }) };
-    const t = new SocketTicketService(p2, jwt, cfg);
+    const adminAudits: any[] = [];
+    const p2: any = {
+      ...prisma,
+      findProjectById: async (id: string) => ([CAFE, BOOK].includes(id) ? { id, slug: id === BOOK ? 'book' : 'cafe' } : null),
+      forTenant: (tenantId: string) => ({ createAuditLog: async (a: any) => void audits.push({ tenantId, ...a }) }),
+      adminAudit: () => ({ insert: async (a: any) => void adminAudits.push(a) }),
+    };
+    const t = new SocketTicketService(p2, jwt, cfg, new AdminAuditService(p2));
     await t.issue({ ...user, id: 'op-1', isOperator: true } as any, BOOK);
-    expect(audits).toEqual([expect.objectContaining({ tenantId: BOOK, action: 'operator.access', actor: 'op-1' })]);
-    audits.length = 0;
+    expect(audits).toEqual([]);
+    expect(adminAudits).toEqual([expect.objectContaining({ actorId: 'op-1', action: 'project.view', targetProjectId: BOOK, targetLabel: 'book' })]);
+    adminAudits.length = 0;
     await t.issue(user, CAFE);
+    expect(adminAudits).toEqual([]);
     expect(audits).toEqual([]);
   });
 });

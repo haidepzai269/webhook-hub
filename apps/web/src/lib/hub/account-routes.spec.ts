@@ -16,12 +16,17 @@ describe("account-routes", () => {
   const ids = (m: Parameters<typeof accountMenuItems>[0]) => accountMenuItems(m).map((i) => i.id);
 
   it("đường tầng tài khoản không nằm dưới /dashboard (không sidebar dự án)", () => {
-    expect(ACCOUNT_ROUTES).toEqual({ projects: "/projects", alerts: "/alerts", settings: "/settings", tokens: "/tokens" });
+    expect(ACCOUNT_ROUTES).toEqual({ projects: "/projects", alerts: "/alerts", settings: "/settings", tokens: "/tokens", admin: "/admin" });
   });
 
-  it("operator: Cảnh báo + Cài đặt + Token cá nhân", () => {
-    expect(ids(me(true))).toEqual(["alerts", "settings", "tokens"]);
-    expect(ids(me(true, ["developer"]))).toEqual(["alerts", "settings", "tokens"]);
+  it("operator: Cảnh báo + Cài đặt + Token cá nhân + Khu admin", () => {
+    expect(ids(me(true))).toEqual(["alerts", "settings", "tokens", "admin"]);
+    expect(ids(me(true, ["developer"]))).toEqual(["alerts", "settings", "tokens", "admin"]);
+  });
+
+  it("[AD:S2-10] mục Khu admin CHỈ có khi isOperator", () => {
+    expect(ids(me(true))).toContain("admin");
+    for (const m of [me(false, ["owner"]), me(false, ["developer", "viewer"]), me(false), null]) expect(ids(m)).not.toContain("admin");
   });
 
   it("owner của ít nhất một dự án (không operator): Cảnh báo, không Cài đặt (ADR-190 — cảnh báo dung lượng dự án mình)", () => {
@@ -86,6 +91,7 @@ describe("account-routes: đường quay về & điều hướng tầng tài kho
       ["alerts", true],
       ["settings", false],
       ["tokens", false],
+      ["admin", false],
     ]);
     expect(
       accountNavEntries({ user: { isOperator: false }, memberships: [{ role: "developer" }] }, "/projects").map(

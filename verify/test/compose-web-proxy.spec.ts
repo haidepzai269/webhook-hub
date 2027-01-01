@@ -13,6 +13,11 @@ describe('docker compose: web proxy sang hub-api', () => {
     expect(/^\s+HUB_API_INTERNAL_URL:\s*(\S+)\s*$/m.exec(read('docker-compose.yml'))?.[1]).toBe('http://hub-api:4000');
   });
 
+  it('hub-api nhận CORS_ORIGINS từ .env (Origin của /mcp, ADR-303)', () => {
+    const hubApi = /^  hub-api:\r?\n[\s\S]*?(?=^  [a-z][\w-]*:\r?$)/m.exec(read('docker-compose.yml'))?.[0];
+    expect(hubApi).toMatch(/^\s+- CORS_ORIGINS=\$\{CORS_ORIGINS:-\}\s*$/m);
+  });
+
   it('.env.example không đặt HUB_API_INTERNAL_URL', () => {
     expect(read('.env.example')).not.toMatch(/^\s*HUB_API_INTERNAL_URL=/m);
   });

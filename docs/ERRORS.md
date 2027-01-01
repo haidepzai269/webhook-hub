@@ -94,7 +94,7 @@ curl -si $API/v1/p/cafe/events -H "Authorization: Bearer $KEY_CHI_DOC" -H 'conte
 ## forbidden
 
 **403.** Không được phép (lỗi 403 chung không có mã riêng). `/mcp` trả mã này khi request có header `Origin` ngoài `WEB_PUBLIC_URL` / `CORS_ORIGINS` (client không phải trình duyệt không gửi header này).
-**Sửa:** nhờ owner của project cấp role phù hợp.
+**Sửa:** nhờ owner của project cấp role phù hợp. Riêng lỗi `Origin` của `/mcp` thì cấp role không giúp gì: người vận hành hub thêm origin tin cậy vào `CORS_ORIGINS` (hoặc đặt đúng `WEB_PUBLIC_URL`) rồi khởi động lại hub-api.
 ```bash
 # xem "detail" để biết thao tác nào bị chặn
 ```
@@ -109,9 +109,9 @@ curl -si -X PATCH "$API/api/v1/projects/$PID/members/$UID" -b cookies.txt -H "x-
 
 ## operator_required
 
-**403 (console).** Chỉ **admin của hub** (operator, `users.is_operator` — chủ hub, không phải chủ project/doanh nghiệp) mới gọi được: cảnh báo `/api/v1/alerts*` và tuỳ chọn
+**403 (console).** `detail`: "Chỉ admin của hub mới dùng được chức năng này". Chỉ **admin của hub** (operator, `users.is_operator` — chủ hub, không phải chủ project/doanh nghiệp) mới gọi được: cảnh báo `/api/v1/alerts*` và tuỳ chọn
 cảnh báo `/api/v1/me/alert-preferences` (SPEC-canh-bao-nhan-dinh §5.2, ADR-169), "Đã xem" (`/alerts/:id/ack`, `ack-all`) và
-ghi đè hạn mức `PUT /api/v1/projects/:id/storage-quota` (ADR-191). Từ QT6 (ADR-190) **owner** đọc được `GET /api/v1/alerts`,
+ghi đè hạn mức `PUT /api/v1/projects/:id/storage-quota` (ADR-191) và nhật ký admin `GET /api/v1/admin/audit` (ADR-277). Từ QT6 (ADR-190) **owner** đọc được `GET /api/v1/alerts`,
 `/alerts/summary` — nhưng chỉ cảnh báo dung lượng (`project.storage_*`) của project mình là owner; developer/viewer (không
 owner project nào) vẫn nhận mã này.
 **Sửa:** đăng nhập bằng tài khoản admin (operator), hoặc nhờ admin của hub thực hiện. Owner tắt email 70%/85% ở trang Dung lượng.

@@ -5,7 +5,7 @@ import { JwtModule, JwtService } from '@nestjs/jwt';
 import cookieParser from 'cookie-parser';
 import { issueCsrfToken } from '@hub/common';
 import { IdentityRepository, PrismaService } from '@hub/database';
-import { describeDb, newTestPrisma } from '../../../libs/database/test/support/test-db';
+import { backendPid, describeDb, newTestPrisma, untilBlockedBy } from '../../../libs/database/test/support/test-db';
 import { AUTH_CONFIG, loadAuthConfig } from '../src/modules/auth/auth-config';
 import { SessionGuard } from '../src/modules/auth/session.guard';
 import { signAccessToken } from '../src/modules/auth/tokens';
@@ -186,22 +186,25 @@ describeDb('Token cá nhân /api/v1/me/tokens (Postgres)', () => {
   it('[A1] đua "nhận lại tài khoản" vs tạo token: request đã qua SessionGuard KHÔNG chèn được token sau lệnh thu hồi', async () => {
     const fay = await actor('fay');
     let release!: () => void;
-    let claimed!: () => void;
+    let claimed!: (pid: number) => void;
     const gate = new Promise<void>((r) => (release = r));
-    const revokedNotCommitted = new Promise<void>((r) => (claimed = r));
+    const revokedNotCommitted = new Promise<number>((r) => (claimed = r));
     const claim = svc.$transaction(
       async (tx) => {
         await new IdentityRepository(tx).resetClaimedAccount(fay.userId, `pat-fay-${run}@test.vn`, 'Chủ hộp thư', 'password_reset', new Date());
-        claimed();
+        claimed(await backendPid(tx));
         await gate; // đã thu hồi nhưng CHƯA COMMIT: SessionGuard vẫn thấy phiên còn sống
       },
       { timeout: 20_000 },
     );
-    await revokedNotCommitted;
-    const pending = create(fay, { expiresInDays: null });
-    await new Promise((r) => setTimeout(r, 700));
+    const holder = await revokedNotCommitted;
+    let done = false;
+    const pending = create(fay, { expiresInDays: null }).finally(() => (done = true));
+    // Tín hiệu xác định thay cho chờ cố định: request đã qua SessionGuard và đang đứng chờ khoá dòng user của `claim`.
+    const blocked = await untilBlockedBy(owner, holder, () => done);
     release();
     const [r] = await Promise.all([pending, claim]);
+    expect(blocked).toBe(true);
     expect(r.status).toBe(401);
     expect(await owner.personalAccessToken.count({ where: { userId: fay.userId, revokedAt: null } })).toBe(0);
   });

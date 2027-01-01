@@ -4,7 +4,7 @@ import { isOperatorRequest } from './source-limit';
 import { PrismaService } from '@hub/database';
 import { SessionGuard } from '../auth/session.guard';
 import { CurrentTenant } from '../auth/current-tenant.decorator';
-import { CurrentUser } from '../auth/current-user.decorator';
+import { AuditActor, prefixedActor } from '../auth/audit-actor';
 import { RedactSecretsInterceptor } from '../api/redact-secrets.interceptor';
 import { ProjectScopeGuard } from './project-scope.guard';
 import { RequireScope } from '../service-api/require-scope.decorator';
@@ -36,8 +36,8 @@ export class SourceConnectionsController {
   /** Luôn 201 kể cả FAILED (source giữ lại, `fix` nói cách sửa) — giống tạo endpoint. */
   @Post('sources/connect')
   @RequireScope('manage:sources')
-  connect(@CurrentTenant() tenantId: string, @CurrentUser() userId: string, @Body() body: any, @Req() req: RequestWithPrincipal) {
-    return this.svc.connect(tenantId, `user:${userId}`, body, { sourceLimitExempt: isOperatorRequest(req) });
+  connect(@CurrentTenant() tenantId: string, @AuditActor() auditor: string, @Body() body: any, @Req() req: RequestWithPrincipal) {
+    return this.svc.connect(tenantId, prefixedActor(auditor), body, { sourceLimitExempt: isOperatorRequest(req) });
   }
 
   /**
@@ -46,15 +46,15 @@ export class SourceConnectionsController {
    */
   @Post('sources/:id/connect')
   @RequireScope('manage:sources')
-  connectExisting(@CurrentTenant() tenantId: string, @CurrentUser() userId: string, @Param('id') id: string, @Body() body: any) {
-    return this.svc.connectExisting(tenantId, `user:${userId}`, id, body ?? {});
+  connectExisting(@CurrentTenant() tenantId: string, @AuditActor() auditor: string, @Param('id') id: string, @Body() body: any) {
+    return this.svc.connectExisting(tenantId, prefixedActor(auditor), id, body ?? {});
   }
 
   @Post('sources/:id/connection/retry')
   @HttpCode(200)
   @RequireScope('manage:sources')
-  retry(@CurrentTenant() tenantId: string, @CurrentUser() userId: string, @Param('id') id: string, @Body() body: any) {
-    return this.svc.retry(tenantId, `user:${userId}`, id, body ?? {});
+  retry(@CurrentTenant() tenantId: string, @AuditActor() auditor: string, @Param('id') id: string, @Body() body: any) {
+    return this.svc.retry(tenantId, prefixedActor(auditor), id, body ?? {});
   }
 
   @Get('sources/:id/connection')
@@ -65,13 +65,13 @@ export class SourceConnectionsController {
 
   @Delete('sources/:id/connection')
   @RequireScope('manage:sources')
-  disconnect(@CurrentTenant() tenantId: string, @CurrentUser() userId: string, @Param('id') id: string) {
-    return this.svc.disconnect(tenantId, `user:${userId}`, id);
+  disconnect(@CurrentTenant() tenantId: string, @AuditActor() auditor: string, @Param('id') id: string) {
+    return this.svc.disconnect(tenantId, prefixedActor(auditor), id);
   }
 
   @Delete('sources/:id/connection/credentials')
   @RequireScope('manage:sources')
-  deleteCredentials(@CurrentTenant() tenantId: string, @CurrentUser() userId: string, @Param('id') id: string) {
-    return this.svc.deleteCredentials(tenantId, `user:${userId}`, id);
+  deleteCredentials(@CurrentTenant() tenantId: string, @AuditActor() auditor: string, @Param('id') id: string) {
+    return this.svc.deleteCredentials(tenantId, prefixedActor(auditor), id);
   }
 }
