@@ -7,7 +7,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { cn } from "cn";
-import { ArrowLeft, BellRing, FolderKanban, LogOut, Settings, Settings2 } from "lucide-react";
+import { ArrowLeft, BellRing, FolderKanban, KeyRound, LogOut, Settings, Settings2 } from "lucide-react";
 
 import { DisplaySettings } from "@/components/admin/display-settings";
 import { AlertBell } from "@/components/alerts/alert-bell";
@@ -39,11 +39,11 @@ import { useProjectStore } from "@/lib/hub/project-store";
 import type { MessageKey } from "@/lib/i18n/dictionary";
 import { useT } from "@/lib/i18n/use-t";
 
-const ACCOUNT_ICON: Record<AccountMenuId, typeof BellRing> = { alerts: BellRing, settings: Settings };
+const ACCOUNT_ICON: Record<AccountMenuId, typeof BellRing> = { alerts: BellRing, settings: Settings, tokens: KeyRound };
 
 /**
  * Menu tài khoản (avatar) — tầng TÀI KHOẢN (ADR-234/237), dùng chung ở thanh trên của dashboard dự án lẫn `/projects`,
- * `/alerts`, `/settings`. Nhóm "Xuyên dự án" (Cảnh báo, Cài đặt) hiện theo vai trò — `accountMenuItems` (hàm thuần).
+ * `/alerts`, `/settings`. Nhóm "Xuyên dự án" (Cảnh báo, Cài đặt theo vai trò; Token cá nhân) — `accountMenuItems` (hàm thuần).
  */
 export function AccountMenu({ demo = false }: { demo?: boolean }) {
   const t = useT();
@@ -128,6 +128,7 @@ const SECTION_KEY: Record<string, MessageKey> = {
   [ACCOUNT_ROUTES.projects]: "page.projects.home.title",
   [ACCOUNT_ROUTES.alerts]: "nav.item.alerts",
   [ACCOUNT_ROUTES.settings]: "nav.item.settings",
+  [ACCOUNT_ROUTES.tokens]: "nav.item.tokens",
 };
 
 /** Thanh trên tầng TÀI KHOẢN — không sidebar dự án (phân cấp: Hub ⊃ Tài khoản ⊃ Dự án, ADR-234/237). ADR-268: logo về dashboard + hàng điều hướng gọn có "← Về dự án". */
