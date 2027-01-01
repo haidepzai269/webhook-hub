@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import { IdentityRepository, PrismaService } from '@hub/database';
-import { describeDb, newTestPrisma } from '../../../libs/database/test/support/test-db';
+import { backendPid, describeDb, newTestPrisma, untilBlockedBy } from '../../../libs/database/test/support/test-db';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { AuthRateLimiter, RateLimitRedis } from '../src/modules/auth/rate-limit';
 import { loadAuthConfig } from '../src/modules/auth/auth-config';
@@ -36,14 +36,6 @@ describeDb('ADR-289 thăng cấp admin đua với tạo phiên (Postgres)', () =
     return { id, email };
   };
   const live = (userId: string) => owner.authSession.count({ where: { userId, revokedAt: null } });
-  /** Chờ tới khi có phiên DB đang đợi khoá (bên kia đã thật sự chạy vào chỗ tranh chấp) hoặc `done` đã xong. */
-  const untilBlockedOr = async (done: () => boolean) => {
-    for (let i = 0; i < 100 && !done(); i++) {
-      const [{ n }] = await watcher.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND (query ILIKE '%users%' OR query ILIKE '%auth_sessions%')`;
-      if (n > 0) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-  };
 
   afterAll(async () => {
     await owner.authAudit.deleteMany({ where: { userId: { in: ids } } });
@@ -53,7 +45,9 @@ describeDb('ADR-289 thăng cấp admin đua với tạo phiên (Postgres)', () =
 
   it('refresh đang dở (phiên mới đã chèn, CHƯA commit) lúc thăng cấp -> phiên mới vẫn bị thu hồi', async () => {
     const u = await makeUser('refresh');
-    const inserted = gate();
+    let insertedBy!: (pid: number) => void;
+    /** Xong khi lượt refresh đã chèn phiên mới (chưa commit); giá trị = PID transaction đang giữ khoá dòng user. */
+    const inserted = new Promise<number>((r) => (insertedBy = r));
     const release = gate();
     let pause = false;
     const store: any = {
@@ -63,7 +57,7 @@ describeDb('ADR-289 thăng cấp admin đua với tạo phiên (Postgres)', () =
         const rotate = repo.markRotated.bind(repo);
         repo.markRotated = (async (...a: Parameters<typeof rotate>) => {
           if (pause) {
-            inserted.open();
+            insertedBy(await backendPid(tx));
             await release.wait;
           }
           return rotate(...a);
@@ -75,13 +69,14 @@ describeDb('ADR-289 thăng cấp admin đua với tạo phiên (Postgres)', () =
     const s1 = await auth.issueSession(u.id, null, null, ctx);
     pause = true;
     const refreshing = auth.refresh(s1.refreshToken, s1.csrfToken, s1.csrfToken, ctx);
-    await inserted.wait;
+    const holder = await inserted;
     let done = false;
     const promoting = new IdentityRepository(app).promoteOperator(u.email).finally(() => (done = true));
-    await untilBlockedOr(() => done);
+    const blocked = await untilBlockedBy(watcher, holder, () => done);
     release.open();
     await refreshing;
     expect(await promoting).toBe('promoted');
+    expect(blocked).toBe(true); // lượt thăng cấp PHẢI đã đứng chờ đúng transaction refresh, không thì chưa kiểm gì
     expect(await owner.authSession.count({ where: { userId: u.id } })).toBe(2);
     expect(await live(u.id)).toBe(0);
   }, 30_000);
@@ -90,26 +85,28 @@ describeDb('ADR-289 thăng cấp admin đua với tạo phiên (Postgres)', () =
     const u = await makeUser('late');
     const auth = new AuthService(svc, new JwtService({}), cfg, new AuthRateLimiter(noRedis));
     const s1 = await auth.issueSession(u.id, null, null, ctx);
-    const promoted = gate();
+    let promotedBy!: (pid: number) => void;
+    const promoted = new Promise<number>((r) => (promotedBy = r));
     const release = gate();
     const holding = app.$transaction(
       async (tx) => {
         await new IdentityRepository(tx).promoteOperator(u.email);
-        promoted.open();
+        promotedBy(await backendPid(tx));
         await release.wait;
       },
       { timeout: 20_000 },
     );
-    await promoted.wait;
+    const holder = await promoted;
     let done = false;
     const refreshing = auth
       .refresh(s1.refreshToken, s1.csrfToken, s1.csrfToken, ctx)
       .then(() => 'ok', (e) => e.getStatus())
       .finally(() => (done = true));
-    await untilBlockedOr(() => done);
+    const blocked = await untilBlockedBy(watcher, holder, () => done);
     release.open();
     await holding;
     expect(await refreshing).toBe(401);
+    expect(blocked).toBe(true);
     expect(await live(u.id)).toBe(0);
   }, 30_000);
 
@@ -124,23 +121,25 @@ describeDb('ADR-289 thăng cấp admin đua với tạo phiên (Postgres)', () =
         ? new GoogleOAuthService(auth, svc, cfg, { jwksUrl: 'http://x' } as any, mail)
         : new GithubOAuthService(auth, svc, cfg, {} as any, mail);
     const profile = provider === 'google' ? { sub, email: u.email, name: 'x', emailVerified: true } : { id: ghId, email: u.email, name: 'x' };
-    const promoted = gate();
+    let promotedBy!: (pid: number) => void;
+    const promoted = new Promise<number>((r) => (promotedBy = r));
     const release = gate();
     const holding = app.$transaction(
       async (tx) => {
         await new IdentityRepository(tx).promoteOperator(u.email);
-        promoted.open();
+        promotedBy(await backendPid(tx));
         await release.wait;
       },
       { timeout: 20_000 },
     );
-    await promoted.wait;
+    const holder = await promoted;
     let done = false;
     const signing: Promise<any> = (provider === 'google' ? oauth.match(profile, undefined, ctx, true) : oauth.match(profile, ctx, true)).finally(() => (done = true));
-    await untilBlockedOr(() => done);
+    const blocked = await untilBlockedBy(watcher, holder, () => done);
     release.open();
     await holding;
     const r = await signing;
+    expect(blocked).toBe(true);
     expect(r.redirect).toContain(`operator_${provider}_forbidden`);
     expect(r.session).toBeUndefined();
     expect(await live(u.id)).toBe(0);
