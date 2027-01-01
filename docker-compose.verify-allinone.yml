@@ -12,6 +12,7 @@ services:
       # Biến riêng của worker (khối hub-worker trong docker-compose.yml); DATABASE_URL dùng chung (hub_app),
       # supervisor đặt connection_limit cho từng tiến trình (HUB_ALL_*_DB_CONNECTIONS, mặc định 5 + 5).
       - WORKER_METRICS_PORT=0
+      - OUTBOX_IDLE_MAX_MS=500
       - DELIVERY_TIMEOUT_MS=${DELIVERY_TIMEOUT_MS:-5000}
       - DELIVERY_SWEEP_AFTER_MS=${DELIVERY_SWEEP_AFTER_MS:-600000}
       - CLEANUP_RETENTION_DAYS=${CLEANUP_RETENTION_DAYS:-7}
