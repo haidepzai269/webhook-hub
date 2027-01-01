@@ -95,6 +95,7 @@ export function isCause(v: unknown): v is Cause {
 
 /** Khoá `REASON_CODES` không có cause tương ứng — kèm LÝ DO (test đồng bộ (a) đòi một trong hai). */
 export const EXEMPT_REASONS = {
+  event_expired: 'Trạng thái luồng: job cleanup đã xoá event theo hạn lưu giữ, raw giữ làm bằng chứng (ADR-272) — chủ ý, không phải lỗi',
   normalize_skipped: 'Trạng thái luồng của console (adapter không sinh event) — không phải sự cố, log normalize.done outcome=skipped',
   unmapped_type: 'Trạng thái luồng: kiểu chưa ánh xạ vẫn lưu data.raw — không phải lỗi, không có cause',
   no_subscription: 'Trạng thái luồng: không có subscription khớp — cấu hình, không phải lỗi xử lý',
