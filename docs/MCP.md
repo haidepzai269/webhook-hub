@@ -9,7 +9,7 @@ Console → menu tài khoản → **Token cá nhân** (`/tokens`) → tạo toke
 | Mức | Agent làm được |
 |---|---|
 | Chỉ đọc | 10 công cụ đọc |
-| Toàn quyền | thêm `replay_delivery` và 5 công cụ dựng đường đi |
+| Toàn quyền | thêm `replay_delivery`, `send_test_event` và 5 công cụ dựng đường đi |
 
 Token không bao giờ vượt vai trò của bạn trong project: `viewer` không replay được dù token toàn quyền. Token chỉ hiện **một lần**. Đổi hoặc đặt lại mật khẩu thu hồi mọi token.
 
@@ -40,6 +40,9 @@ MCP client khác: Streamable HTTP, không session, header `Authorization`. Reque
 | `list_sources`, `inspect_source` | không thấy sự kiện nào: hub đã nhận và từ chối gì |
 | `list_destinations`, `list_subscriptions` | sự kiện đi đâu, đích và đăng ký có đang bật |
 | `replay_delivery` | đích đã sửa: gửi lại một lần giao `DEAD` (giống nút Replay, ghi audit kèm token) |
+| `send_test_event` | gửi một sự kiện thử (`type`, `data`) để kiểm đường đi; cùng đường với `POST /v1/p/:project/events` |
+
+`send_test_event` phát từ nguồn `api` tên "MCP test events" (tạo ở lần gọi đầu, tính vào trần source): đăng ký lọc theo nguồn khác sẽ không nhận. Không cho `idempotencyKey` thì gửi lại cùng nội dung trả `duplicate: true`.
 
 ### Dựng đường đi (token toàn quyền)
 

@@ -18,7 +18,7 @@ import { McpController } from '../src/modules/mcp/mcp.controller';
 
 const cfg = loadAuthConfig({ JWT_SECRET: 'j'.repeat(40), CSRF_SECRET: 'c'.repeat(40), SOCKET_TICKET_SECRET: 's'.repeat(40), OAUTH_COOKIE_SECRET: 'o'.repeat(40) });
 
-const WRITE_TOOLS = ['replay_delivery', 'create_project', 'create_source', 'create_endpoint', 'create_subscription', 'set_subscription_active'];
+const WRITE_TOOLS = ['replay_delivery', 'create_project', 'create_source', 'create_endpoint', 'create_subscription', 'set_subscription_active', 'send_test_event'];
 // Đối số bắt buộc của công cụ setup (story 6): đủ để qua kiểm đầu vào và chạm tới phạm vi project.
 const SETUP_ARGS: Record<string, Record<string, unknown>> = {
   create_source: { provider: 'github', name: 'x' },
@@ -238,7 +238,7 @@ describeDb('/mcp — công cụ đọc (story 4, Postgres, MCP client thật qua
     const { tools } = await c.listTools();
     const strip = (r: { json: any }) => ({ ...r.json, requestId: undefined });
     for (const t of tools.filter((x) => x.name !== 'list_projects' && x.name !== 'create_project')) {
-      const extra = t.name === 'get_event' ? { eventId: theirs.eventId } : t.name === 'inspect_source' ? { sourceId: theirs.sourceId } : t.name === 'replay_delivery' ? { deliveryId: theirs.deliveryId } : {};
+      const extra = t.name === 'get_event' ? { eventId: theirs.eventId } : t.name === 'inspect_source' ? { sourceId: theirs.sourceId } : t.name === 'replay_delivery' ? { deliveryId: theirs.deliveryId } : t.name === 'send_test_event' ? { type: 'order.created', data: {} } : {};
       const other = await call(c, t.name, { projectId: OTHER, ...SETUP_ARGS[t.name], ...extra });
       const none = await call(c, t.name, { projectId: randomUUID(), ...SETUP_ARGS[t.name], ...extra });
       expect([t.name, other.isError, other.json.error]).toEqual([t.name, true, 'not_found']);
