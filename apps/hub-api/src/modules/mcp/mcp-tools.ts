@@ -8,10 +8,12 @@ import { redactSecrets } from '../api/redact-secrets.interceptor';
 import { assertTokenOperation, PERSONAL_TOKEN_KEY, runWithPersonalToken, TokenOperation } from '../auth/personal-token';
 import { LIST_PAGE_SIZE } from '../api/list-params';
 import { assertScope, resolveProjectScope } from '../console/project-scope.guard';
+import type { ConsoleEndpointsController } from '../console/endpoints.controller';
 import { ProjectsController } from '../console/projects.controller';
 import { toErrorBody } from '../errors/service-exception.filter';
 import { REQUIRE_SCOPE_KEY } from '../service-api/require-scope.decorator';
 import { RequestWithPrincipal, TokenPrincipal } from '../service-api/principal';
+import { registerCreateProject, SETUP_PROJECT_TOOLS } from './mcp-tools-setup';
 
 /**
  * SPEC-mcp-agent CAP-3/CAP-4/CAP-5, mcp-tools.md. ADR-303: mỗi công cụ GỌI CHÍNH handler console — không truy vấn thứ
@@ -22,10 +24,12 @@ export interface McpDeps {
   prisma: PrismaService;
   api: ApiController;
   projects: ProjectsController;
+  endpoints: ConsoleEndpointsController;
 }
 
 const INSTRUCTIONS =
-  'Webhook Hub. Start with list_projects and use its ids as projectId. Every tool only reads, except replay_delivery. ' +
+  'Webhook Hub. Start with list_projects and use its ids as projectId. Tools only read, except replay_delivery and the create_*/set_subscription_active setup tools (full-access token). ' +
+  'To set up a webhook path: create_project, create_source, then create_endpoint (it also subscribes). ' +
   'To find why a webhook did not arrive: list_dlq (gave up) or list_deliveries (any status), then get_event for the destination, ' +
   'HTTP status and every attempt. If there is no event at all, use list_sources then inspect_source. ' +
   'replay_delivery sends a DEAD delivery again: do it after the destination is fixed; it needs a full-access token. ' +
@@ -42,13 +46,15 @@ const destination = z.string().optional().describe('Destination id (uuid) filter
 
 const str = (n: number | undefined) => (n === undefined ? undefined : String(n));
 
-interface ProjectTool {
+export type RegisterTool = (name: string, operation: TokenOperation, description: string, shape: z.ZodRawShape, run: (args: any) => Promise<unknown>) => void;
+
+export interface ProjectTool {
   name: string;
   /** Handler console tương ứng — nguồn của scope bắt buộc. */
-  handler: keyof ApiController;
+  handler: keyof ApiController | ((...args: any[]) => unknown);
   description: string;
   args?: z.ZodRawShape;
-  run: (api: ApiController, tenantId: string, args: any, principal: TokenPrincipal) => Promise<unknown>;
+  run: (api: ApiController, tenantId: string, args: any, principal: TokenPrincipal, deps: McpDeps) => Promise<unknown>;
 }
 
 const PROJECT_TOOLS: ProjectTool[] = [
@@ -160,7 +166,7 @@ function toolError(e: unknown, requestId: string, tool: string) {
 export function buildMcpServer(deps: McpDeps, principal: TokenPrincipal, requestId: string): McpServer {
   const server = new McpServer({ name: 'webhook-hub', version: '1.0.0' }, { instructions: INSTRUCTIONS });
 
-  const register = (name: string, operation: TokenOperation, description: string, shape: z.ZodRawShape, run: (args: any) => Promise<unknown>) => {
+  const register: RegisterTool = (name, operation, description, shape, run) => {
     const annotations =
       operation === 'read'
         ? { readOnlyHint: true, openWorldHint: false }
@@ -185,16 +191,18 @@ export function buildMcpServer(deps: McpDeps, principal: TokenPrincipal, request
     (a) => deps.projects.list({ principal: { ...principal } } as RequestWithPrincipal, a.include),
   );
 
-  for (const tool of PROJECT_TOOLS) {
-    const handler = ApiController.prototype[tool.handler] as object;
+  registerCreateProject(register, deps, principal);
+
+  for (const tool of [...PROJECT_TOOLS, ...SETUP_PROJECT_TOOLS]) {
+    const handler = (typeof tool.handler === 'function' ? tool.handler : ApiController.prototype[tool.handler]) as object;
     const required: string = Reflect.getMetadata(REQUIRE_SCOPE_KEY, handler);
     const operation: TokenOperation | undefined = Reflect.getMetadata(PERSONAL_TOKEN_KEY, handler);
-    if (!required || !operation) throw new Error(`MCP: ${tool.handler} chưa khai @RequireScope / @AllowPersonalToken`);
+    if (!required || !operation) throw new Error(`MCP: ${tool.name} chưa khai @RequireScope / @AllowPersonalToken`);
     register(tool.name, operation, tool.description, { projectId, ...tool.args }, async ({ projectId: raw, ...args }) => {
       const scope = await resolveProjectScope(deps.prisma, raw, principal);
       assertScope(scope, required);
       // Cùng phép lọc như RedactSecretsInterceptor của ApiController.
-      return redactSecrets(await tool.run(deps.api, scope.projectId, args, principal));
+      return redactSecrets(await tool.run(deps.api, scope.projectId, args, principal, deps));
     });
   }
   return server;

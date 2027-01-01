@@ -3,11 +3,13 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Response } from 'express';
 import { PrismaService } from '@hub/database';
 import { ApiController } from '../api/api.controller';
+import { ConsoleEndpointsController } from '../console/endpoints.controller';
 import { ProjectsController } from '../console/projects.controller';
 import { hubError } from '../errors/hub-error';
 import { ensureRequestId, RequestWithId } from '../errors/request-id';
 import { PublicRoute } from '../service-api/require-scope.decorator';
 import { RequestWithPrincipal, TokenPrincipal } from '../service-api/principal';
+import { EndpointVerifier } from '../service-api/endpoint-verifier';
 import { buildMcpServer, McpDeps } from './mcp-tools';
 import { McpTokenGuard } from './mcp-token.guard';
 
@@ -22,7 +24,7 @@ export class McpController {
   private readonly deps: McpDeps;
 
   constructor(prisma: PrismaService) {
-    this.deps = { prisma, api: new ApiController(prisma), projects: new ProjectsController(prisma) };
+    this.deps = { prisma, api: new ApiController(prisma), projects: new ProjectsController(prisma), endpoints: new ConsoleEndpointsController(prisma, new EndpointVerifier()) };
   }
 
   @Post()
