@@ -6,6 +6,7 @@ import { backendPid, describeDb, newTestPrisma, untilBlockedBy } from '../../../
 import { AuthService } from '../src/modules/auth/auth.service';
 import { AuthRateLimiter, RateLimitRedis } from '../src/modules/auth/rate-limit';
 import { loadAuthConfig } from '../src/modules/auth/auth-config';
+import { SessionGuard } from '../src/modules/auth/session.guard';
 import { bcryptImpl } from '../src/modules/auth/password-hasher';
 
 /**
@@ -278,11 +279,11 @@ describeDb('Mật khẩu cũ đua với đổi mật khẩu; seed admin nhận l
     expect(await live(u.id)).toBe(0);
   }, 30_000);
 
-  // ------------------------------------------------------------------ máy đổi mật khẩu giữ đăng nhập (cả family)
+  // ------------------------------------------------------------------ máy đổi mật khẩu giữ đăng nhập
 
   const refreshOf = (auth: AuthService, s: { refreshToken: string; csrfToken: string }) => auth.refresh(s.refreshToken, s.csrfToken, s.csrfToken, ctx);
 
-  it('[AU:SP5] (phần a) máy đổi tự refresh giữa lúc so và lúc ghi -> token MỚI vẫn dùng được, socket của family còn, máy khác bị đăng xuất', async () => {
+  it('[AU:SP5] (phần a) máy đổi tự refresh giữa lúc so và lúc ghi -> token MỚI vẫn dùng được, socket của phiên gọi + dòng kế nhiệm còn, máy khác bị đăng xuất', async () => {
     const u = await makeUser('keep-refresh');
     const { auth } = service();
     const s1 = await auth.issueSession(u.id, null, null, ctx);
@@ -359,6 +360,84 @@ describeDb('Mật khẩu cũ đua với đổi mật khẩu; seed admin nhận l
     await owner.authSession.update({ where: { id: s1.sessionId }, data: { rotatedAt: new Date(at - ago) } });
     await auth.changePassword(me(u.id, s1.sessionId), { currentPassword: OLD, password: NEW }, ctx);
     expect(await outcome(refreshOf(auth, s2))).toBe(expected);
+  }, 30_000);
+
+  // ------------------------------------------------------------------ chỉ phiên gọi + dòng kế nhiệm, KHÔNG dòng tổ tiên
+
+  const guard = new SessionGuard(svc, new JwtService({}), cfg);
+  /** Đường thật của một request API: cookie access -> SessionGuard. */
+  const api = (s: { accessToken: string }) =>
+    outcome(guard.canActivate({ switchToHttp: () => ({ getRequest: () => ({ method: 'GET', headers: {}, cookies: { '__Host-hub_at': s.accessToken } }) }) } as never));
+  const socketsOf = async (...s: { sessionId: string }[]) => [...(await new IdentityRepository(app).socketAccess(s.map((x) => x.sessionId), [], new Date())).live.keys()].sort();
+  const idsOf = (...s: { sessionId: string }[]) => s.map((x) => x.sessionId).sort();
+
+  it('[AU:SP7] (phần a) máy đã refresh từ trước rồi đổi mật khẩu -> access token của dòng tổ tiên bị từ chối; gửi lại refresh token đó bị chặn mà máy đang đổi không bị đăng xuất', async () => {
+    const u = await makeUser('ancestor');
+    const { auth } = service();
+    const s0 = await auth.issueSession(u.id, null, null, ctx);
+    const s1 = await refreshOf(auth, s0);
+    expect(await api(s0)).toBe('ok');
+    await auth.changePassword(me(u.id, s1.sessionId), { currentPassword: OLD, password: NEW }, ctx);
+    expect(await api(s0)).toBe('session_expired');
+    expect(await api(s1)).toBe('ok');
+    expect(await socketsOf(s0, s1)).toEqual(idsOf(s1));
+    const s2 = await refreshOf(auth, s1);
+    // Dòng đã THU HỒI bị chặn trước nhánh phát hiện dùng lại: không thu hồi family, không audit reuse.
+    await owner.authSession.update({ where: { id: s0.sessionId }, data: { rotatedAt: new Date(Date.now() - 60_000) } });
+    expect(await outcome(refreshOf(auth, s0))).toBe('session_expired');
+    expect(await audits(u.id)).not.toContain('session.reuse_detected');
+    expect(await outcome(refreshOf(auth, s2))).toBe('ok');
+  }, 30_000);
+
+  it('[AU:SP7] (phần b) máy đổi refresh HAI lần trong lúc đổi -> cả chuỗi kế nhiệm còn, token cuối vẫn refresh được', async () => {
+    const u = await makeUser('two-hops');
+    const { auth } = service();
+    const s0 = await auth.issueSession(u.id, null, null, ctx);
+    const pause = pauseAfterCompare();
+    const change = outcome(auth.changePassword(me(u.id, s0.sessionId), { currentPassword: OLD, password: NEW }, ctx));
+    await pause.compared;
+    const s1 = await refreshOf(auth, s0);
+    const s2 = await refreshOf(auth, s1);
+    pause.release();
+    expect(await change).toBe('ok');
+    expect(await socketsOf(s0, s1, s2)).toEqual(idsOf(s0, s1, s2));
+    expect(await api(s2)).toBe('ok');
+    expect(await outcome(refreshOf(auth, s2))).toBe('ok');
+  }, 30_000);
+
+  it('[AU:SP7] (phần c) tổ tiên + refresh đồng thời + máy khác: chỉ phiên gọi và dòng kế nhiệm còn sống', async () => {
+    const u = await makeUser('mixed');
+    const { auth } = service();
+    const a0 = await auth.issueSession(u.id, null, null, ctx);
+    const a1 = await refreshOf(auth, a0);
+    const a2 = await refreshOf(auth, a1);
+    const other = await auth.issueSession(u.id, null, null, ctx);
+    const pause = pauseAfterCompare();
+    const change = outcome(auth.changePassword(me(u.id, a2.sessionId), { currentPassword: OLD, password: NEW }, ctx));
+    await pause.compared;
+    const a3 = await refreshOf(auth, a2);
+    pause.release();
+    expect(await change).toBe('ok');
+    expect(await socketsOf(a0, a1, a2, a3, other)).toEqual(idsOf(a2, a3));
+    expect([await api(a0), await api(a1), await api(a2), await api(a3), await api(other)]).toEqual(['session_expired', 'session_expired', 'ok', 'ok', 'session_expired']);
+    expect(await outcome(refreshOf(auth, a3))).toBe('ok');
+    expect(await outcome(refreshOf(auth, other))).toBe('session_expired');
+  }, 30_000);
+
+  it('[AU:SP7] (phần d) chuỗi replacedById hỏng (vòng lặp, trỏ sang máy khác) -> vẫn xong, không giữ dòng ngoài family', async () => {
+    const u = await makeUser('broken-chain');
+    const { auth } = service();
+    const s0 = await auth.issueSession(u.id, null, null, ctx);
+    const s1 = await refreshOf(auth, s0);
+    const other = await auth.issueSession(u.id, null, null, ctx);
+    await owner.authSession.update({ where: { id: s1.sessionId }, data: { replacedById: s0.sessionId } });
+    await auth.changePassword(me(u.id, s0.sessionId), { currentPassword: OLD, password: NEW }, ctx);
+    expect(await socketsOf(s0, s1, other)).toEqual(idsOf(s0, s1));
+    await owner.authSession.update({ where: { id: s1.sessionId }, data: { replacedById: other.sessionId } });
+    const third = await auth.issueSession(u.id, null, null, ctx);
+    await owner.authSession.update({ where: { id: s1.sessionId }, data: { replacedById: third.sessionId } });
+    await auth.changePassword(me(u.id, s1.sessionId), { currentPassword: NEW, password: OLD }, ctx);
+    expect(await socketsOf(s0, s1, third)).toEqual(idsOf(s1));
   }, 30_000);
 
   // ------------------------------------------------------------------ lỗi hạ tầng không tính là lần sai

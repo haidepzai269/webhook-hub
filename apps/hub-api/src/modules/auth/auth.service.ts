@@ -457,7 +457,7 @@ export class AuthService {
     await this.audit(row.userId, 'password.reset', ctx.ip);
   }
 
-  /** `POST /auth/change-password` — đúng mật khẩu hiện tại; thu hồi mọi session TRỪ cả family của phiên hiện tại (§5.3). */
+  /** `POST /auth/change-password` — đúng mật khẩu hiện tại; thu hồi mọi session TRỪ phiên đang gọi và các dòng kế nhiệm của nó (§5.3). */
   async changePassword(p: UserPrincipal, input: { currentPassword?: unknown; password?: unknown }, ctx: ReqCtx): Promise<void> {
     const user = await this.store.identity().findUserById(p.id);
     if (!user) throw authError(HttpStatus.UNAUTHORIZED, 'session_expired');
@@ -476,10 +476,12 @@ export class AuthService {
       if (!mine) throw authError(HttpStatus.UNAUTHORIZED, 'session_expired');
       if (!sameHash(user.passwordHash, locked?.passwordHash ?? null)) throw authError(HttpStatus.UNAUTHORIZED, 'invalid_credentials');
       await idn.updatePassword(user.id, passwordHash, now);
-      // Giữ CẢ family của máy đang đổi: nó có thể vừa refresh trong lúc bcrypt chạy. Trừ khi phiên gọi đã bị xoay từ
-      // trước request quá cửa sổ hai tab: dòng mới có thể của kẻ trộm token -> chỉ giữ đúng phiên gọi.
+      // Giữ phiên đang gọi và các dòng KẾ NHIỆM (máy đang đổi có thể vừa refresh trong lúc bcrypt chạy). Dòng tổ tiên bị
+      // thu hồi: access token của chúng còn dùng được tới 15 phút. Phiên gọi đã bị xoay từ trước request quá cửa sổ hai
+      // tab: dòng mới có thể của kẻ trộm token -> chỉ giữ đúng phiên gọi.
       const stale = !!mine.rotatedAt && startedAt.getTime() - mine.rotatedAt.getTime() > REFRESH_RACE_WINDOW_MS;
-      await idn.revokeUserSessions(user.id, 'password_changed', now, stale ? { id: mine.id } : { familyId: mine.familyId });
+      const keep = stale ? [mine.id] : await idn.listSessionAndSuccessorIds(user.id, mine.familyId, mine.id);
+      await idn.revokeUserSessions(user.id, 'password_changed', now, keep);
     });
     notifyAccessRevoked(user.id);
     await this.audit(user.id, 'password.changed', ctx.ip);

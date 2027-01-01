@@ -436,12 +436,25 @@ export class IdentityRepository {
     });
   }
 
-  /** Thu hồi mọi session của user, trừ `except` (đổi mật khẩu giữ máy đang đổi: cả family, xem `changePassword`). */
-  async revokeUserSessions(userId: string, reason: string, at: Date, except?: { id: string } | { familyId: string }): Promise<number> {
+  /**
+   * `sessionId` cùng mọi dòng KẾ NHIỆM của nó (đi theo `replacedById`), KHÔNG gồm dòng tổ tiên. Một truy vấn; chỉ đi
+   * trong đúng `userId` + `familyId`, dừng nếu gặp lại dòng đã qua. Gọi dưới khoá `lockUserForRevocation` để refresh
+   * không nối thêm dòng giữa chừng.
+   */
+  async listSessionAndSuccessorIds(userId: string, familyId: string, sessionId: string): Promise<string[]> {
+    const rows = await this.db.authSession.findMany({ where: { userId, familyId }, select: { id: true, replacedById: true } });
+    const next = new Map(rows.map((r) => [r.id, r.replacedById]));
+    const ids = new Set<string>();
+    for (let id: string | null | undefined = sessionId; id && next.has(id) && !ids.has(id); id = next.get(id)) ids.add(id);
+    return [...ids];
+  }
+
+  /** Thu hồi mọi session của user, trừ các dòng `keepIds` (đổi mật khẩu giữ máy đang đổi, xem `changePassword`). */
+  async revokeUserSessions(userId: string, reason: string, at: Date, keepIds: string[] = []): Promise<number> {
     return this.atomically(async (db) => {
       await new IdentityRepository(db).lockUserForRevocation(userId);
       const r = await db.authSession.updateMany({
-        where: { userId, revokedAt: null, ...(except ? { NOT: except } : {}) },
+        where: { userId, revokedAt: null, ...(keepIds.length ? { id: { notIn: keepIds } } : {}) },
         data: { revokedAt: at, revokeReason: reason },
       });
       return r.count;
