@@ -59,9 +59,9 @@ describeDb('Mật khẩu cũ đua với đổi mật khẩu; seed admin nhận l
     ids.push(id);
     return { id, email, passwordHash };
   };
-  const service = (store: any = svc) => {
+  const service = (store: any = svc, now?: () => Date) => {
     const limiter = new AuthRateLimiter(noRedis);
-    return { auth: new AuthService(store, new JwtService({}), cfg, limiter), limiter };
+    return { auth: new AuthService(store, new JwtService({}), cfg, limiter, now), limiter };
   };
   const live = (userId: string) => owner.authSession.count({ where: { userId, revokedAt: null } });
   const me = (userId: string, sessionId: string) => ({ id: userId, sessionId }) as any;
@@ -330,6 +330,35 @@ describeDb('Mật khẩu cũ đua với đổi mật khẩu; seed admin nhận l
     await owner.authSession.update({ where: { id: s1.sessionId }, data: { rotatedAt: new Date(Date.now() - 60_000) } });
     await auth.changePassword(me(u.id, s1.sessionId), { currentPassword: OLD, password: NEW }, ctx);
     expect(await outcome(refreshOf(auth, stolen))).toBe('session_expired');
+  }, 30_000);
+
+  it('[AU:SP5] (phần d) mốc lấy TRƯỚC bcrypt: máy đổi tự refresh rồi bcrypt / chờ khoá kéo quá 5 giây -> token mới vẫn dùng được', async () => {
+    const u = await makeUser('keep-slow');
+    const clock = { skewMs: 0 };
+    const { auth } = service(svc, () => new Date(Date.now() + clock.skewMs));
+    const s1 = await auth.issueSession(u.id, null, null, ctx);
+    const pause = pauseAfterCompare();
+    const change = outcome(auth.changePassword(me(u.id, s1.sessionId), { currentPassword: OLD, password: NEW }, ctx));
+    await pause.compared;
+    const s2 = await refreshOf(auth, s1);
+    clock.skewMs = 60_000;
+    pause.release();
+    expect(await change).toBe('ok');
+    expect(await outcome(refreshOf(auth, s2))).toBe('ok');
+  }, 30_000);
+
+  it.each([
+    ['sát dưới', 4_999, 'ok'],
+    ['sát trên', 5_001, 'session_expired'],
+  ] as const)('[AU:SP5] (phần e) ngưỡng 5 giây, %s: phiên gọi đã xoay %d ms trước request -> dòng mới: %s', async (_ten, ago, expected) => {
+    const u = await makeUser(`keep-edge-${ago}`);
+    const at = Date.now(); // đồng hồ đứng yên: khoảng cách tới mốc request chính xác từng ms
+    const { auth } = service(svc, () => new Date(at));
+    const s1 = await auth.issueSession(u.id, null, null, ctx);
+    const s2 = await refreshOf(auth, s1);
+    await owner.authSession.update({ where: { id: s1.sessionId }, data: { rotatedAt: new Date(at - ago) } });
+    await auth.changePassword(me(u.id, s1.sessionId), { currentPassword: OLD, password: NEW }, ctx);
+    expect(await outcome(refreshOf(auth, s2))).toBe(expected);
   }, 30_000);
 
   // ------------------------------------------------------------------ lỗi hạ tầng không tính là lần sai
