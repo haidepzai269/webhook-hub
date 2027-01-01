@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { HttpException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { IdentityRepository, PrismaService } from '@hub/database';
-import { describeDb, newTestPrisma } from '../../../libs/database/test/support/test-db';
+import { backendPid, describeDb, newTestPrisma, untilBlockedBy } from '../../../libs/database/test/support/test-db';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { AuthRateLimiter, RateLimitRedis } from '../src/modules/auth/rate-limit';
 import { loadAuthConfig } from '../src/modules/auth/auth-config';
@@ -36,13 +36,6 @@ describeDb('ADR-0298 thu hồi phiên đua với refresh (Postgres)', () => {
     return { id, email };
   };
   const live = (userId: string) => owner.authSession.count({ where: { userId, revokedAt: null } });
-  const untilBlockedOr = async (done: () => boolean) => {
-    for (let i = 0; i < 100 && !done(); i++) {
-      const [{ n }] = await watcher.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND (query ILIKE '%users%' OR query ILIKE '%auth_sessions%')`;
-      if (n > 0) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-  };
   const status = (p: Promise<unknown>) =>
     p.then(
       () => 200,
@@ -54,7 +47,9 @@ describeDb('ADR-0298 thu hồi phiên đua với refresh (Postgres)', () => {
 
   /** AuthService mà lượt refresh kế tiếp (sau `arm`) dừng lại khi đã chèn phiên mới nhưng CHƯA commit. */
   const pausable = () => {
-    const inserted = gate();
+    let insertedBy!: (pid: number) => void;
+    /** Xong khi lượt refresh đã chèn phiên mới (chưa commit); giá trị = PID transaction đang giữ khoá dòng user. */
+    const inserted = new Promise<number>((r) => (insertedBy = r));
     const release = gate();
     let armed = false;
     const store: any = {
@@ -65,7 +60,7 @@ describeDb('ADR-0298 thu hồi phiên đua với refresh (Postgres)', () => {
         repo.markRotated = (async (...a: Parameters<typeof rotate>) => {
           if (armed) {
             armed = false;
-            inserted.open();
+            insertedBy(await backendPid(tx));
             await release.wait;
           }
           return rotate(...a);
@@ -90,14 +85,15 @@ describeDb('ADR-0298 thu hồi phiên đua với refresh (Postgres)', () => {
     const s1 = await p.auth.issueSession(u.id, null, null, ctx);
     p.arm();
     const refreshing = p.auth.refresh(s1.refreshToken, s1.csrfToken, s1.csrfToken, ctx);
-    await p.inserted.wait;
+    const holder = await p.inserted;
     let done = false;
     const me = { id: u.id, sessionId: s1.sessionId } as any;
     const revoking = (op === 'logoutAll' ? p.auth.logoutAll(me, ctx) : op === 'logout' ? p.auth.logout(me, ctx) : p.auth.revokeSession(me, s1.sessionId, ctx)).finally(() => (done = true));
-    await untilBlockedOr(() => done);
+    const blocked = await untilBlockedBy(watcher, holder, () => done);
     p.release.open();
     const s2 = await refreshing;
     await revoking;
+    expect(blocked).toBe(true); // lượt thu hồi PHẢI đã đứng chờ đúng transaction refresh, không thì chưa kiểm gì
     expect(await owner.authSession.count({ where: { userId: u.id } })).toBe(2);
     expect(await live(u.id)).toBe(0);
     expect(await status(p.auth.refresh(s1.refreshToken, s1.csrfToken, s1.csrfToken, ctx))).toBe(401);
@@ -112,13 +108,14 @@ describeDb('ADR-0298 thu hồi phiên đua với refresh (Postgres)', () => {
     p.clock.skewMs = 60_000; // ngoài cửa sổ hai tab
     p.arm();
     const refreshing = p.auth.refresh(s2.refreshToken, s2.csrfToken, s2.csrfToken, ctx);
-    await p.inserted.wait;
+    const holder = await p.inserted;
     let done = false;
     const reusing = status(p.auth.refresh(s1.refreshToken, s1.csrfToken, s1.csrfToken, ctx)).finally(() => (done = true));
-    await untilBlockedOr(() => done);
+    const blocked = await untilBlockedBy(watcher, holder, () => done);
     p.release.open();
     await refreshing;
     expect(await reusing).toBe(401);
+    expect(blocked).toBe(true);
     expect(await live(u.id)).toBe(0);
   }, 30_000);
 
