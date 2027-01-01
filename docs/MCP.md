@@ -22,6 +22,8 @@ claude mcp add --transport http webhook-hub http://localhost:4000/mcp --header "
 claude mcp list    # webhook-hub: … ✔ Connected
 ```
 
+Lệnh `add` lưu ở phạm vi `local`: chỉ phiên `claude` chạy **từ đúng thư mục đã gõ lệnh** mới thấy server.
+
 Bản deploy: thay URL bằng URL công khai của hub-api (`https://…/mcp`). Gỡ: `claude mcp remove webhook-hub`.
 
 MCP client khác: Streamable HTTP, không session, header `Authorization`. Request có header `Origin` (trình duyệt) chỉ được nhận nếu origin đó nằm trong `WEB_PUBLIC_URL` hoặc `CORS_ORIGINS` của hub-api, không thì 403.
@@ -45,12 +47,24 @@ Nội dung sự kiện và phản hồi của đích do bên thứ ba gửi. V�
 
 ## 4. Thử trên máy (đích trả lỗi)
 
-1. Ở gốc repo: `cp .env.example .env` (nếu chưa có), rồi `docker compose up -d --build`. Console: <http://localhost:3000>, tài khoản local `admin@hub.local` / `changeme123`.
-2. Chạy đích thử: `STATUS=400 node examples/mcp-demo/destination.js` (PowerShell: `$env:STATUS=400; node examples/mcp-demo/destination.js`).
-3. Console, chọn một project (ghi lại slug trên URL hoặc ở trang project):
-   - Tạo endpoint: URL `http://host.docker.internal:4555/hook`, kiểu sự kiện `order.paid`.
-   - Keys → tạo API key có scope `publish:events`.
-4. Bắn một sự kiện:
+1. Ở gốc repo: tạo `.env` nếu chưa có (`cp .env.example .env`), rồi `docker compose up -d --build`. Console: <http://localhost:3000>.
+   - `.env` vừa chép từ mẫu: đăng nhập `admin@hub.local` / `changeme123` (chỉ dùng ở local).
+   - `.env` có sẵn: đăng nhập bằng `OPERATOR_EMAIL` trong file đó và mật khẩu ứng với `OPERATOR_PASSWORD_HASH`. Mỗi lần `hub-api` khởi động, seed tạo tài khoản cho email này nếu chưa có; tài khoản đã có thì **giữ mật khẩu cũ**, đổi hash trong `.env` không đổi được.
+2. Chạy đích thử ở một terminal riêng: `STATUS=400 node examples/mcp-demo/destination.js` (PowerShell: `$env:STATUS=400; node examples/mcp-demo/destination.js`).
+3. Console, mở <http://localhost:3000/projects> và bấm vào một dự án. Slug của dự án ghi trên thẻ dự án ở trang này (không nằm trên URL).
+   - **Đích → Tạo đích webhook**: Tên tuỳ ý, URL `http://host.docker.internal:4555/hook`. Bỏ tick `payment.*` (form tick sẵn), gõ `order.paid` vào ô kiểu tự đặt.
+   - **Khoá API → Tạo khoá API**: tick thêm `publish:events` (mặc định không tick). Khoá chỉ hiện một lần.
+4. Bắn một sự kiện (thay `<slug>` và khoá).
+
+   PowerShell:
+
+   ```powershell
+   Invoke-RestMethod -Method Post -Uri http://localhost:4000/v1/p/<slug>/events `
+     -Headers @{ Authorization = "Bearer hk_test_…" } -ContentType 'application/json' `
+     -Body '{"type":"order.paid","idempotencyKey":"demo-1","data":{"orderId":"A1"}}'
+   ```
+
+   bash:
 
    ```bash
    curl -X POST http://localhost:4000/v1/p/<slug>/events \
@@ -58,7 +72,8 @@ Nội dung sự kiện và phản hồi của đích do bên thứ ba gửi. V�
      -d '{"type":"order.paid","idempotencyKey":"demo-1","data":{"orderId":"A1"}}'
    ```
 
-5. Tạo token **chỉ đọc**, nối Claude Code (mục 2), hỏi: *"Vì sao đơn A1 không được báo đã thanh toán ở project <slug>?"*
+   Gửi lại cùng `idempotencyKey` thì hub coi là trùng: muốn có sự kiện mới, đổi `demo-1`.
+5. Tạo token **chỉ đọc**, nối Claude Code (mục 2), chạy `claude` từ cùng thư mục, hỏi: *"Vì sao đơn A1 không được báo đã thanh toán ở project <slug>?"*
 6. Sửa đích: mở <http://localhost:4555/fix>. Tạo token **toàn quyền**, `claude mcp remove webhook-hub` rồi thêm lại bằng token mới, bảo agent gửi lại.
 
 Dùng `STATUS=400` để có lần giao `DEAD` ngay. Với `503`, hub thử lại 6 lần qua các tầng 10 giây, 1 phút, 5 phút, 30 phút, 2 giờ nên chỉ `DEAD` sau khoảng 2 giờ 36 phút; trong lúc đó agent vẫn đọc được các lần thử bằng `list_deliveries` (trạng thái `RETRYING`).

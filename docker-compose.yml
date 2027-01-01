@@ -475,7 +475,8 @@ services:
         BUILD_WEB: "1"   # ADR-253: image mặc định không chứa apps/web
         # AU1 (SPEC-auth §9): web proxy /api/* và /auth/* sang hub-api (cookie first-party). Next tính rewrites LÚC
         # BUILD -> URL nội bộ phải có ở build arg (tên service trong mạng compose).
-        HUB_API_INTERNAL_URL: ${HUB_API_INTERNAL_URL:-http://hub-api:4000}
+        # Cố ý KHÔNG nội suy từ .env: trong mạng compose, localhost là chính container web.
+        HUB_API_INTERNAL_URL: http://hub-api:4000
         NEXT_PUBLIC_DEMO_SIMULATE: ${DEMO_SIMULATE:-true}
         # KHÔNG dùng SEPAY_API_KEY thật: giá trị này nằm công khai trong JS của trình duyệt
         NEXT_PUBLIC_DEMO_SEPAY_APIKEY: ${DEMO_SEPAY_APIKEY:-demo_sepay_simulate_key_local_only}
