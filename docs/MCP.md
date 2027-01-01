@@ -1,6 +1,6 @@
 # Nối agent vào hub qua MCP
 
-Agent (Claude Code hoặc MCP client bất kỳ) dùng URL của hub và một token cá nhân để tìm ra vì sao webhook không tới đích, rồi gửi lại. Không cài thêm gói nào.
+Agent (Claude Code hoặc MCP client bất kỳ) dùng URL của hub và một token cá nhân để tìm ra vì sao webhook không tới đích rồi gửi lại, dựng đường đi mới, gửi sự kiện thử và dọn cấu hình. Không cài thêm gói nào.
 
 ## 1. Tạo token
 
@@ -9,9 +9,9 @@ Console → menu tài khoản → **Token cá nhân** (`/tokens`) → tạo toke
 | Mức | Agent làm được |
 |---|---|
 | Chỉ đọc | 10 công cụ đọc |
-| Toàn quyền | thêm `replay_delivery`, `send_test_event` và 5 công cụ dựng đường đi |
+| Toàn quyền | thêm 12 công cụ ghi: `replay_delivery`, `send_test_event`, 5 công cụ dựng đường đi, 5 công cụ xoá / lưu trữ |
 
-Token không bao giờ vượt vai trò của bạn trong project: `viewer` không replay được dù token toàn quyền. Token chỉ hiện **một lần**. Đổi hoặc đặt lại mật khẩu thu hồi mọi token.
+Token không bao giờ vượt vai trò của bạn trong project: `viewer` không ghi được vào project dù token toàn quyền. Token chỉ hiện **một lần**. Đổi hoặc đặt lại mật khẩu thu hồi mọi token.
 
 ## 2. Nối Claude Code
 
@@ -44,6 +44,8 @@ MCP client khác: Streamable HTTP, không session, header `Authorization`. Reque
 
 `send_test_event` phát từ nguồn `api` tên "MCP test events" (tạo ở lần gọi đầu, tính vào trần source): đăng ký lọc theo nguồn khác sẽ không nhận. Không cho `idempotencyKey` thì gửi lại cùng nội dung trả `duplicate: true`.
 
+Chỉ replay được bản `DEAD` mới nhất: gọi lần hai trả `conflict`, không gửi trùng. Lỗi có dạng `{error, message, fix}` như [ERRORS.md](ERRORS.md).
+
 ### Dựng đường đi (token toàn quyền)
 
 | Công cụ | Làm gì |
@@ -56,9 +58,16 @@ MCP client khác: Streamable HTTP, không session, header `Authorization`. Reque
 
 Quyền, trần (số project, số source) và audit giống console. `signingSecret` trả cho agent nằm trong lịch sử hội thoại của client; lỡ lộ thì xoay ở console. Đích phải trả lại `challenge` thì mới nhận sự kiện.
 
-Chỉ replay được bản `DEAD` mới nhất: gọi lần hai trả `conflict`, không gửi trùng. Lỗi có dạng `{error, message, fix}` như [ERRORS.md](ERRORS.md).
+### Xoá và lưu trữ (token toàn quyền)
 
-Nội dung sự kiện và phản hồi của đích do bên thứ ba gửi. Với token toàn quyền, hãy để Claude Code hỏi trước khi chạy `replay_delivery`.
+| Công cụ | Làm gì |
+|---|---|
+| `delete_subscription`, `delete_destination` | xoá hẳn cấu hình chưa từng dùng (còn lịch sử giao / còn subscription thì trả `conflict`) |
+| `archive_source`, `archive_destination`, `archive_subscription` | gỡ khỏi luồng, giữ lịch sử. **Không hoàn tác** |
+
+Công cụ xoá / lưu trữ mang annotation `destructiveHint`; lưu trữ source còn xoá khoá provider đã lưu, và cần gỡ URL webhook ở phía provider bằng tay.
+
+Nội dung sự kiện và phản hồi của đích do bên thứ ba gửi. Với token toàn quyền, hãy để Claude Code hỏi trước khi chạy công cụ ghi, nhất là `delete_*` và `archive_*`.
 
 ## 4. Thử trên máy (đích trả lỗi)
 

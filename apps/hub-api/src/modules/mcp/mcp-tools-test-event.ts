@@ -54,11 +54,6 @@ async function ensureMcpSource(prisma: PrismaService, projectId: string, actor: 
   });
 }
 
-const hasNul = (v: unknown): boolean =>
-  typeof v === 'string'
-    ? v.includes('\0')
-    : v !== null && typeof v === 'object' && Object.entries(v).some(([k, x]) => k.includes('\0') || hasNul(x));
-
 export const TEST_EVENT_TOOL = {
   name: 'send_test_event',
   description:
@@ -87,7 +82,6 @@ export async function sendTestEvent(
   const body = { type, idempotencyKey, data, ...(subject === undefined ? {} : { subject }) };
   const rawBody = Buffer.from(JSON.stringify(body));
   if (rawBody.length > MAX_API_BODY_BYTES) throw hubError('payload_too_large');
-  if (hasNul(body)) throw hubError('bad_request', {}, 'Sự kiện không được chứa ký tự NUL');
   validatePublishBody(body); // trước khi tạo source: body sai thì không để lại gì
 
   const source = await ensureMcpSource(deps.prisma, scope.projectId, caller.principal.id);
