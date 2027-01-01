@@ -18,6 +18,7 @@ import { McpController } from '../src/modules/mcp/mcp.controller';
 
 const cfg = loadAuthConfig({ JWT_SECRET: 'j'.repeat(40), CSRF_SECRET: 'c'.repeat(40), SOCKET_TICKET_SECRET: 's'.repeat(40), OAUTH_COOKIE_SECRET: 'o'.repeat(40) });
 
+const WRITE_TOOLS = ['replay_delivery'];
 const READ_TOOLS = [
   'get_event',
   'get_overview',
@@ -174,11 +175,11 @@ describeDb('/mcp — công cụ đọc (story 4, Postgres, MCP client thật qua
     await expect(connect(revoked.token)).rejects.toThrow();
   });
 
-  it('kết nối và liệt kê ĐÚNG các công cụ đọc — không công cụ ghi nào; mọi công cụ khai readOnlyHint', async () => {
+  it('kết nối và liệt kê ĐÚNG các công cụ: đọc khai readOnlyHint, công cụ ghi duy nhất (story 5) khai ngược lại', async () => {
     const c = await connect((await mint(alice, 'full')).token);
     const { tools } = await c.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(READ_TOOLS);
-    for (const t of tools) expect([t.name, t.annotations?.readOnlyHint]).toEqual([t.name, true]);
+    expect(tools.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...WRITE_TOOLS].sort());
+    for (const t of tools) expect([t.name, t.annotations?.readOnlyHint]).toEqual([t.name, !WRITE_TOOLS.includes(t.name)]);
   });
 
   it('mỗi công cụ trả ĐÚNG bằng route console cho cùng token (token đọc, owner và viewer)', async () => {
@@ -230,7 +231,7 @@ describeDb('/mcp — công cụ đọc (story 4, Postgres, MCP client thật qua
     const { tools } = await c.listTools();
     const strip = (r: { json: any }) => ({ ...r.json, requestId: undefined });
     for (const t of tools.filter((x) => x.name !== 'list_projects')) {
-      const extra = t.name === 'get_event' ? { eventId: theirs.eventId } : t.name === 'inspect_source' ? { sourceId: theirs.sourceId } : {};
+      const extra = t.name === 'get_event' ? { eventId: theirs.eventId } : t.name === 'inspect_source' ? { sourceId: theirs.sourceId } : t.name === 'replay_delivery' ? { deliveryId: theirs.deliveryId } : {};
       const other = await call(c, t.name, { projectId: OTHER, ...extra });
       const none = await call(c, t.name, { projectId: randomUUID(), ...extra });
       expect([t.name, other.isError, other.json.error]).toEqual([t.name, true, 'not_found']);
@@ -288,13 +289,112 @@ describeDb('/mcp — công cụ đọc (story 4, Postgres, MCP client thật qua
     }
   });
 
-  it('không có công cụ ghi nào gọi được, kể cả token toàn quyền; không ghi gì vào DB', async () => {
+  it('công cụ đọc không ghi gì vào DB; chưa có công cụ setup/xoá (story sau)', async () => {
     const c = await connect((await mint(alice, 'full')).token);
     const before = [await owner.delivery.count({ where: { tenantId: P } }), await owner.auditLog.count({ where: { tenantId: P } })];
-    const r = await call(c, 'replay_delivery', { projectId: P, deliveryId: mine.deliveryId });
-    expect(r.isError).toBe(true);
+    for (const name of ['create_source', 'send_test_event', 'delete_subscription']) {
+      expect([name, (await call(c, name, { projectId: P })).isError]).toEqual([name, true]);
+    }
     await call(c, 'list_dlq', { projectId: P });
     expect([await owner.delivery.count({ where: { tenantId: P } }), await owner.auditLog.count({ where: { tenantId: P } })]).toEqual(before);
+  });
+
+  it('review story 4 #1: limit quảng bá = trần thật của console (deliveries/dlq 50, events 100) — không cắt lặng lẽ', async () => {
+    const c = await connect((await mint(alice, 'read')).token);
+    const { tools } = await c.listTools();
+    const max = (name: string) => (tools.find((t) => t.name === name)!.inputSchema.properties as any).limit.maximum;
+    expect([max('list_deliveries'), max('list_dlq'), max('list_events')]).toEqual([50, 50, 100]);
+
+    const big = await project('big', [[alice, 'owner']]);
+    const first = await seed(big, 'big');
+    const sub = (await owner.delivery.findUnique({ where: { id: first.deliveryId } }))!.subscriptionId;
+    const source = first.sourceId;
+    for (let i = 0; i < 55; i++) {
+      const eventId = `MB${run}${i}`;
+      const raw = await owner.rawEvent.create({ data: { sourceId: source, idempotencyKey: `mcp:big:${i}:${run}`, headers: {}, body: {}, bodyRaw: Buffer.from('{}'), signatureValid: true } });
+      await owner.event.create({ data: { id: eventId, tenantId: big, sourceId: source, rawEventId: raw.id, idempotencyKey: `mcp:${eventId}`, correlationId: randomUUID(), type: 't.x', source: 'test', data: {} } });
+      await owner.delivery.create({ data: { tenantId: big, eventId, subscriptionId: sub, status: 'DEAD', attemptCount: 6, lastError: 'HTTP 503' } });
+    }
+    for (const tool of ['list_deliveries', 'list_dlq']) {
+      expect([tool, (await call(c, tool, { projectId: big, limit: 50 })).json.items.length]).toEqual([tool, 50]);
+      const over = await call(c, tool, { projectId: big, limit: 51 });
+      expect([tool, over.isError, over.text.includes('limit')]).toEqual([tool, true, true]);
+    }
+  }, 60_000);
+
+  it('review story 4 #3: ký tự NUL trong bất kỳ tham số chuỗi nào -> lỗi kiểm đầu vào, không bao giờ internal_error', async () => {
+    const c = await connect((await mint(alice, 'full')).token);
+    const { tools } = await c.listTools();
+    const valid: Record<string, string> = { projectId: P, eventId: mine.eventId, sourceId: mine.sourceId, deliveryId: mine.deliveryId };
+    for (const t of tools) {
+      const schema = t.inputSchema as { properties?: Record<string, { type?: string }>; required?: string[] };
+      const base = Object.fromEntries((schema.required ?? []).map((k) => [k, valid[k]]));
+      for (const [key, prop] of Object.entries(schema.properties ?? {})) {
+        if (prop.type !== 'string') continue;
+        const r = await call(c, t.name, { ...base, [key]: `${valid[key] ?? 'x'}\u0000` });
+        expect([t.name, key, r.json?.error ?? null]).not.toEqual([t.name, key, 'internal_error']);
+      }
+    }
+    for (const [tool, args, field] of [
+      ['get_event', { eventId: 'a\u0000b' }, 'eventId'],
+      ['list_events', { before: 'a\u0000b' }, 'before'],
+      ['list_events', { after: 'a\u0000b' }, 'after'],
+    ] as const) {
+      const r = await call(c, tool, { projectId: P, ...args });
+      expect([tool, r.isError, r.json.error, r.json.field]).toEqual([tool, true, 'bad_request', field]);
+    }
+  });
+
+  it('review story 4 #3 (console): cùng tham số NUL ở route console -> 400 bad_request, không 500', async () => {
+    const { token } = await mint(alice, 'read');
+    for (const [path, field] of [
+      [`events/a%00b?projectId=${P}`, 'eventId'],
+      [`events?projectId=${P}&before=a%00b`, 'before'],
+      [`events?projectId=${P}&after=a%00b`, 'after'],
+    ]) {
+      const r = await rest(token, path);
+      expect([path, r.status, r.body.error, r.body.field]).toEqual([path, 400, 'bad_request', field]);
+    }
+  });
+
+  it('review story 4 #2: Origin lạ -> 403 (kể cả token đúng); Origin được cấu hình và client không gửi Origin -> chạy', async () => {
+    const { token } = await mint(alice, 'read');
+    const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+    const saved = { web: process.env.WEB_PUBLIC_URL, cors: process.env.CORS_ORIGINS };
+    const send = async (origin: string | undefined, method = 'POST', auth: string | undefined = `Bearer ${token}`) => {
+      const res = await fetch(`${base}/mcp`, {
+        method,
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(auth ? { authorization: auth } : {}),
+          ...(origin !== undefined ? { origin } : {}),
+        },
+        ...(method === 'POST' ? { body: JSON.stringify(list) } : {}),
+      });
+      return { status: res.status, body: JSON.parse((await res.text()) || 'null') };
+    };
+    try {
+      process.env.WEB_PUBLIC_URL = 'https://console.example.test/';
+      process.env.CORS_ORIGINS = 'http://localhost:6274';
+      for (const ok of [undefined, 'https://console.example.test', 'http://localhost:6274']) expect([ok, (await send(ok)).status]).toEqual([ok, 200]);
+      for (const bad of ['https://evil.example.test', 'http://console.example.test', 'https://console.example.test.evil.test', 'null']) {
+        const r = await send(bad);
+        expect([bad, r.status, r.body.error]).toEqual([bad, 403, 'forbidden']);
+      }
+      expect((await send('https://evil.example.test', 'POST', undefined)).status).toBe(403);
+      expect((await send('https://evil.example.test', 'GET')).status).toBe(403);
+      delete process.env.WEB_PUBLIC_URL;
+      delete process.env.CORS_ORIGINS;
+      // Chưa cấu hình origin nào: đóng mặc định với trình duyệt, client không phải trình duyệt vẫn chạy.
+      expect((await send('http://localhost:3000')).status).toBe(403);
+      expect((await send(undefined)).status).toBe(200);
+    } finally {
+      for (const [k, v] of [['WEB_PUBLIC_URL', saved.web], ['CORS_ORIGINS', saved.cors]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 
   it('transport không trạng thái: GET/DELETE -> 405, batch JSON-RPC -> 400, JSON hỏng -> 400', async () => {

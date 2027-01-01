@@ -52,8 +52,16 @@ export const REPLAY_BULK_LIMIT = 500;
 const REPLAY_BULK_SAMPLE = 10;
 const REASON_MIN = 5;
 
+/** Tham số chuỗi đi thẳng xuống Postgres: NUL làm Postgres ném 22021 (-> 500) — từ chối ở cửa vào bằng 400. */
+function assertPgText(field: string, v: unknown): void {
+  if (v === undefined) return;
+  if (typeof v !== 'string' || v.includes('\0')) throw badParam(field, `${field} phải là một chuỗi, không chứa ký tự NUL`);
+}
+
 function optionalReason(v: unknown): string | null {
-  return typeof v === 'string' && v.trim() ? v.trim().slice(0, 2000) : null;
+  if (typeof v !== 'string' || !v.trim()) return null;
+  assertPgText('reason', v);
+  return v.trim().slice(0, 2000);
 }
 
 
@@ -656,6 +664,8 @@ export class ApiController {
     @Query('limit') limit = '50',
     @Query('before') before?: string,
   ) {
+    assertPgText('after', after);
+    assertPgText('before', before);
     const repo = this.prisma.forTenant(tenantId);
     const take = Math.min(parseInt(limit, 10) || 50, 100);
     if (after && /^\d{1,18}$/.test(after)) {
@@ -670,6 +680,7 @@ export class ApiController {
   @AllowPersonalToken('read')
   @RequireScope('read:project')
   async getEventDetail(@CurrentTenant() tenantId: string, @Param('id') id: string) {
+    assertPgText('eventId', id);
     const repo = this.prisma.forTenant(tenantId);
     const event = await repo.findEventById(id);
     if (!event) throw new NotFoundException('Sự kiện không tồn tại');
