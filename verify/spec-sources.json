@@ -339,9 +339,9 @@
     },
     {
       "ns": "AU",
-      "codes": "GM1-GM6",
+      "codes": "GM1-GM6,GM3b",
       "requireTest": true,
-      "note": "Driver MAIL_DRIVER=gmail (ADR-124): GM1 cache token · GM2 401 làm mới một lần · GM3 invalid_grant · GM4 MIME/base64url/RFC 2047 · GM5 chống CRLF · GM6 kiểm cấu hình lúc khởi động. Test L0 libs/common/test/mail-gmail.spec.ts (HTTP giả)."
+      "note": "Driver MAIL_DRIVER=gmail (ADR-124): GM1 cache token · GM2 401 làm mới một lần · GM3 invalid_grant · GM3b lỗi có cấu trúc (mã lỗi + status, không lộ secret) · GM4 MIME/base64url/RFC 2047 · GM5 chống CRLF · GM6 kiểm cấu hình lúc khởi động. Test L0 libs/common/test/mail-gmail.spec.ts (HTTP giả)."
     },
     {
       "ns": "AU",

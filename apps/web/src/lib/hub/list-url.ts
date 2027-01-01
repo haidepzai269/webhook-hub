@@ -123,6 +123,8 @@ export function readParams<S extends ParamSpecs>(sp: ReadableParams, specs: S): 
     if (spec.pattern && !spec.pattern.test(v)) continue;
     out[key] = v;
   }
+  // URL gõ tay có cả hai hướng: API trả 400, "Thử lại" gửi y nguyên nên trang kẹt — giữ một hướng (`before`).
+  if (out.before && out.after) delete out.after;
   return out as ParamValues<S>;
 }
 

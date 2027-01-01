@@ -61,6 +61,8 @@ export interface CanonicalInput {
   /** Lỗi thô (đi qua `errInfo`) hoặc đã dựng sẵn. */
   err?: unknown | ErrInfo;
   flags?: { cold?: boolean };
+  /** ADR-299: phần `outbox_lag` của message này là do relay CỐ Ý ngủ thêm khi rỗng — trừ khi so ngưỡng, không trừ khỏi log. */
+  relayIdleMs?: number;
   extra?: Partial<Record<(typeof EXTRA_KEYS)[number], string | number | boolean>>;
 }
 
@@ -77,6 +79,7 @@ export interface BuiltLine {
   dedupeKey: string;
   stageMs: Partial<Record<Stage, number>>;
   svc: CanonicalInput['svc'];
+  relayIdleMs: number;
 }
 
 const int = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0);
@@ -133,7 +136,8 @@ function detectSlow(input: CanonicalInput, stage: Partial<Record<Stage, number>>
   const handler = Math.max(0, int(input.totalMs) - ext);
   const cands: Array<[Cause, number]> = [];
   if (int(stage.queue_wait) > th.queueWaitMs) cands.push(['slow.queue_wait', int(stage.queue_wait)]);
-  if (int(stage.outbox_lag) > th.relayLagMs) cands.push(['slow.relay_lag', int(stage.outbox_lag)]);
+  const relayLag = int(stage.outbox_lag) - int(input.relayIdleMs);
+  if (relayLag > th.relayLagMs) cands.push(['slow.relay_lag', relayLag]);
   if (int(stage.dest_http) > th.deliveryMs) cands.push(['slow.destination', int(stage.dest_http)]);
   const handlerLimit = input.msg === 'ingest.done' ? th.ingestMs : input.msg === 'normalize.done' ? th.normalizeMs : Infinity;
   if (handler > handlerLimit) {
@@ -215,7 +219,7 @@ export function buildCanonical(input: CanonicalInput, th: SlowThresholds = DEFAU
 
   const sampleClass: SampleClass = !cause || cause === 'wrong.duplicate' ? 'sample' : DEDUPE_CAUSES.has(cause) ? 'dedupe' : 'always';
   const dedupeKey = `${input.msg}|${cause ?? ''}|${record.policy ?? ''}|${input.sourceId ?? input.destinationId ?? ''}`;
-  return { level: levelOf(cause), record, cause, slowCause, sampleClass, dedupeKey, stageMs: stage, svc: input.svc };
+  return { level: levelOf(cause), record, cause, slowCause, sampleClass, dedupeKey, stageMs: stage, svc: input.svc, relayIdleMs: int(input.relayIdleMs) };
 }
 
 /** Quan sát MỌI dòng (kể cả bị lấy mẫu bỏ) -> `hub_log_events_total`, `hub_slow_total`, `hub_stage_duration_seconds`. */

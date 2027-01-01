@@ -805,6 +805,11 @@ describeRedis('CircuitBreakerService — script Lua trên Redis THẬT (ADR-054)
     expect(await cb.getState(dest, 0)).toEqual({ state: 'CLOSED', failures: 0 }); // không trần -> không INCR, gửi bình thường
   });
 
+  // Bốn ca mô phỏng ramp ([BP:T16] (phần a), F3, (phần c), (phần d)) gọi Lua THẬT tuần tự ~1.000–18.000 lượt mỗi ca, thời gian
+  // tỉ lệ với độ trễ vòng Redis: runner CI chậm vượt 5s mặc định của Jest (Redis trong Docker trên Windows đo 15–24s).
+  // Hết hạn giữa chừng còn để vòng lặp chạy ngầm trên cùng khoá `dest` làm ca sau đếm sai. Chỉ nới hạn cho bốn ca này.
+  const RAMP_SIM_TIMEOUT_MS = 60_000;
+
   it('[BP:T16] (phần a) mô phỏng trên Redis THẬT: 500 message hoãn dội về ngay khi hồi phục, mỗi giây 60s — không giây nào vượt trần ramp (2,4,8,…,64)', async () => {
     await redis.del(k('failures'), k('open'), k('probe'), k('trips'), k('ramp'));
     const start = 1_900_000_000_000;
@@ -830,7 +835,7 @@ describeRedis('CircuitBreakerService — script Lua trên Redis THẬT (ADR-054)
     expect(sent[0]).toBe(2);
     expect(sent[10]).toBe(4);
     expect(sent.reduce((a, b) => a + b, 0)).toBe(500 - backlog);
-  });
+  }, RAMP_SIM_TIMEOUT_MS);
 
   /**
    * Mô phỏng ramp theo ĐỒNG HỒ GIẢ trên Redis THẬT (ADR-241). TTL thật của `:ramp` không trôi theo đồng hồ giả, nên test giữ
@@ -911,7 +916,7 @@ describeRedis('CircuitBreakerService — script Lua trên Redis THẬT (ADR-054)
     expect(b.perSec.reduce((x, r) => x + r.ok, 0)).toBe(500);
     for (const r of b.perSec) expect(r.ok).toBeLessThanOrEqual(64);
     expect(b.perSec.map((r) => r.ok)).toEqual([2, 2, 4, 4, 8, 8, 16, 16, 32, 32, 64, 64, 64, 64, 60, 60]);
-  });
+  }, RAMP_SIM_TIMEOUT_MS);
 
   it('[BP:T16] (phần c) ADR-241 L1 Redis THẬT: lưu lượng ĐỀU 100 rps — trần 2..64 rồi giữ 64 nhờ gia hạn ở bậc cuối, ramp hết ĐÚNG ở RAMP_MAX (180s) dù vẫn bị chặn; lưu lượng thấp (10 rps) không gia hạn -> hết ở 70s', async () => {
     await redis.del(k('failures'), k('open'), k('probe'), k('trips'), k('ramp'));
@@ -936,7 +941,7 @@ describeRedis('CircuitBreakerService — script Lua trên Redis THẬT (ADR-054)
     const low = await simulateRamp(start + 1_000_000, () => 10, { requeue: false, maxSec: 75 });
     expect(low.exps).toEqual([]);
     expect(low.expiredAt).toBe(start + 1_000_000 + 70_000);
-  });
+  }, RAMP_SIM_TIMEOUT_MS);
 
   it('[BP:T16] (phần d) review F3 TB-1 — Lua THẬT, DELIVERY_RAMP_STEP_SECONDS=1, 100 rps đều: trần 2..64 (≤ 5 lần nhân đôi), guard "không rút ngắn" giữ khoá gốc 61s (không cắt còn 11s), gia hạn chỉ từ khi PTTL < 11s, ramp hết ở RAMP_MAX; `:ramp` hỏng -> không ramp', async () => {
     await redis.del(k('failures'), k('open'), k('probe'), k('trips'), k('ramp'));
@@ -968,7 +973,7 @@ describeRedis('CircuitBreakerService — script Lua trên Redis THẬT (ADR-054)
     expect(await cb.getState(dest, 0)).toEqual({ state: 'CLOSED', failures: 0 });
     expect(await redis.pttl(k('ramp'))).toBeLessThanOrEqual(60_000);
     await redis.del(k('ramp'));
-  });
+  }, RAMP_SIM_TIMEOUT_MS);
 
   it('BP2 §6 LUA_GATE: Redis LỖI (cổng chết) -> fail-open CLOSED degraded, không ném', async () => {
     const dead = new Redis('redis://127.0.0.1:1', { lazyConnect: true, maxRetriesPerRequest: 0, enableOfflineQueue: false, retryStrategy: () => null });

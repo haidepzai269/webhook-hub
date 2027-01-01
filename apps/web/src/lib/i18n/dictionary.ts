@@ -29,6 +29,7 @@
  * File này và messages/* là TS thuần (không React, không alias `@/`) để jest gốc của repo import thẳng.
  */
 import { DEFAULT_LOCALE, LOCALES, type Locale } from "./locales";
+import { about } from "./messages/about";
 import { admin } from "./messages/admin";
 import { alerts } from "./messages/alerts";
 import { auth } from "./messages/auth";
@@ -94,6 +95,7 @@ const NAMESPACES = {
     ...pageStorage.vi,
     ...traffic.vi,
     ...hubAdmin.vi,
+    ...about.vi,
   },
   en: {
     ...common.en,
@@ -126,6 +128,7 @@ const NAMESPACES = {
     ...pageStorage.en,
     ...traffic.en,
     ...hubAdmin.en,
+    ...about.en,
   },
 } satisfies Record<Locale, unknown>;
 

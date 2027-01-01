@@ -272,7 +272,7 @@ Cả hai DLQ broker bị chặn trần bằng POLICY `hub-dlq-bounded` (5000, dr
 
 ### 5.1. Transactional Outbox
 
-Có **hai** chặng qua outbox: ingest (`raw_events` + `outbox(event.received)` cùng transaction) và normalize (`events` + `deliveries` + `outbox(delivery.requested)` cùng transaction, ADR-043). Relay chạy **bên trong mọi `hub-worker`** (ADR-020), poll mỗi ~500ms, định tuyến theo bảng `TOPIC_ROUTES`, và đọc:
+Có **hai** chặng qua outbox: ingest (`raw_events` + `outbox(event.received)` cùng transaction) và normalize (`events` + `deliveries` + `outbox(delivery.requested)` cùng transaction, ADR-043). Relay chạy **bên trong mọi `hub-worker`** (ADR-020), poll mỗi ~500ms (rỗng thì giãn dần tới `OUTBOX_IDLE_MAX_MS`, ADR-0299), định tuyến theo bảng `TOPIC_ROUTES`, và đọc:
 
 ```sql
 SELECT * FROM hub.outbox
@@ -282,7 +282,7 @@ LIMIT 200
 FOR UPDATE SKIP LOCKED;
 ```
 
-→ publish **cả lô** (không chờ từng confirm) → chờ publisher confirms **theo lô** → **một** `UPDATE … WHERE id = ANY($ids)` — tất cả trong một transaction; một message bị nack là rollback cả lô (at-least-once). Lô đầy (200) thì chạy lượt kế **ngay**, lô lẻ quay về nhịp ~500ms (review #3, ADR-065).
+→ publish **cả lô** (không chờ từng confirm) → chờ publisher confirms **theo lô** → **một** `UPDATE … WHERE id = ANY($ids)` — tất cả trong một transaction; một message bị nack là rollback cả lô (at-least-once). Lô đầy (200) thì chạy lượt kế **ngay**, lô lẻ quay về nhịp ~500ms (review #3, ADR-065), lô rỗng giãn gấp đôi tới trần 5s (ADR-0299; local compose đặt 500 = không giãn).
 
 `SKIP LOCKED` khiến relay **an toàn với nhiều instance** — nên **không cần Redis lock** cho relay (bản gốc nói cả hai, dư thừa), và đó chính là lý do relay chạy được trong mọi worker thay vì cần một tiến trình `scheduler` riêng. Thêm **jitter** vào chu kỳ poll để N worker không cùng đập vào bảng `outbox` một nhịp. Redis lock chỉ dùng cho job `cleanup`.
 
