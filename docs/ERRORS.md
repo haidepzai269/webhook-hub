@@ -153,7 +153,7 @@ curl -si -X DELETE $API/api/v1/me/tokens/$TOKEN_ID -b cookies.txt -H "x-csrf-tok
 
 ## invalid_token
 
-**401 (console, token cá nhân).** `Authorization: Bearer whp_…` sai, hết hạn hoặc đã thu hồi (đổi/đặt lại mật khẩu cũng thu hồi).
+**401 (console và `/mcp`, token cá nhân).** `Authorization: Bearer whp_…` sai, hết hạn hoặc đã thu hồi (đổi/đặt lại mật khẩu cũng thu hồi).
 **Sửa:** tạo token mới trong console.
 ```bash
 curl -si $API/api/v1/projects -H "Authorization: Bearer $TOKEN"
