@@ -12,6 +12,7 @@ Chấm nặng: **logic core · kiến trúc · hiểu bản chất webhook · ba
 | [`docs/EVENT-CATALOG.md`](docs/EVENT-CATALOG.md) | **Catalog kiểu chuẩn** (`payment.*`, `repo.*`) — hợp đồng đầu ra của hub. Thêm/đổi trường = sửa catalog + test U50 |
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Hai môi trường · Render/Vercel/Neon/Upstash/CloudAMQP · ràng buộc free tier · env vars |
 | [`docs/MONITORING.md`](docs/MONITORING.md) | Theo dõi sức khỏe 6 tầng (LOCAL: Prometheus + exporter + Alertmanager + dashboard "Hạ tầng") · giới hạn Windows/WSL2 · ADR-249 |
+| [`docs/MCP.md`](docs/MCP.md) | Nối agent (Claude Code) vào hub: token cá nhân, công cụ, kịch bản thử đích trả lỗi (ADR-300..304) |
 | [`docs/LOGGING.md`](docs/LOGGING.md) | Log tự nói nguyên nhân sơ bộ: taxonomy `cause` (chậm/sai/tăng nhanh), canonical log line, `stage_ms`, `traceparent` W3C + Sentry/RUM — THIẾT KẾ (ADR-250..252), chưa code |
 | [`docs/adr/README.md`](docs/adr/README.md) | Nhật ký quyết định — **append-only, ghi ngay khi quyết định**. README đóng băng ở ADR-266; từ ADR-267 **mỗi ADR một file** `docs/adr/NNNN-<slug>.md` (`npm run adr:new -- "<tiêu đề>"`), bổ sung ADR cũ ở `docs/adr/bo-sung/NNNN-YYYY-MM-DD-<slug>.md` (ADR-267) |
 | `webhook-hub-y-tuong.md` | Ý tưởng gốc. **Chỉ tham khảo.** Mâu thuẫn với ARCHITECTURE.md → ARCHITECTURE.md thắng. |

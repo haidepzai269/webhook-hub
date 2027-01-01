@@ -1,0 +1,64 @@
+# Nối agent vào hub qua MCP
+
+Agent (Claude Code hoặc MCP client bất kỳ) dùng URL của hub và một token cá nhân để tìm ra vì sao webhook không tới đích, rồi gửi lại. Không cài thêm gói nào.
+
+## 1. Tạo token
+
+Console → menu tài khoản → **Token cá nhân** (`/tokens`) → tạo token.
+
+| Mức | Agent làm được |
+|---|---|
+| Chỉ đọc | 10 công cụ đọc |
+| Toàn quyền | thêm `replay_delivery` |
+
+Token không bao giờ vượt vai trò của bạn trong project: `viewer` không replay được dù token toàn quyền. Token chỉ hiện **một lần**. Đổi hoặc đặt lại mật khẩu thu hồi mọi token.
+
+## 2. Nối Claude Code
+
+Trang `/tokens` hiện sẵn lệnh này kèm token:
+
+```bash
+claude mcp add --transport http webhook-hub http://localhost:4000/mcp --header "Authorization: Bearer whp_…"
+claude mcp list    # webhook-hub: … ✔ Connected
+```
+
+Bản deploy: thay URL bằng URL công khai của hub-api (`https://…/mcp`). Gỡ: `claude mcp remove webhook-hub`.
+
+MCP client khác: Streamable HTTP, không session, header `Authorization`. Request có header `Origin` (trình duyệt) chỉ được nhận nếu origin đó nằm trong `WEB_PUBLIC_URL` hoặc `CORS_ORIGINS` của hub-api, không thì 403.
+
+## 3. Công cụ
+
+| Công cụ | Dùng khi |
+|---|---|
+| `list_projects` | bắt đầu: lấy `projectId` |
+| `get_overview` | số tổng của một project |
+| `list_dlq` | những lần giao đã bỏ cuộc |
+| `list_deliveries` | mọi lần giao, lọc theo trạng thái, đích, mã HTTP |
+| `list_events`, `get_event` | sự kiện và mọi lần thử: mã HTTP, phản hồi của đích |
+| `list_sources`, `inspect_source` | không thấy sự kiện nào: hub đã nhận và từ chối gì |
+| `list_destinations`, `list_subscriptions` | sự kiện đi đâu, đích và đăng ký có đang bật |
+| `replay_delivery` | đích đã sửa: gửi lại một lần giao `DEAD` (giống nút Replay, ghi audit kèm token) |
+
+Chỉ replay được bản `DEAD` mới nhất: gọi lần hai trả `conflict`, không gửi trùng. Lỗi có dạng `{error, message, fix}` như [ERRORS.md](ERRORS.md).
+
+Nội dung sự kiện và phản hồi của đích do bên thứ ba gửi. Với token toàn quyền, hãy để Claude Code hỏi trước khi chạy `replay_delivery`.
+
+## 4. Thử trên máy (đích trả lỗi)
+
+1. Ở gốc repo: `cp .env.example .env` (nếu chưa có), rồi `docker compose up -d --build`. Console: <http://localhost:3000>, tài khoản local `admin@hub.local` / `changeme123`.
+2. Chạy đích thử: `STATUS=400 node examples/mcp-demo/destination.js` (PowerShell: `$env:STATUS=400; node examples/mcp-demo/destination.js`).
+3. Console, chọn một project (ghi lại slug trên URL hoặc ở trang project):
+   - Tạo endpoint: URL `http://host.docker.internal:4555/hook`, kiểu sự kiện `order.paid`.
+   - Keys → tạo API key có scope `publish:events`.
+4. Bắn một sự kiện:
+
+   ```bash
+   curl -X POST http://localhost:4000/v1/p/<slug>/events \
+     -H "Authorization: Bearer hk_test_…" -H "Content-Type: application/json" \
+     -d '{"type":"order.paid","idempotencyKey":"demo-1","data":{"orderId":"A1"}}'
+   ```
+
+5. Tạo token **chỉ đọc**, nối Claude Code (mục 2), hỏi: *"Vì sao đơn A1 không được báo đã thanh toán ở project <slug>?"*
+6. Sửa đích: mở <http://localhost:4555/fix>. Tạo token **toàn quyền**, `claude mcp remove webhook-hub` rồi thêm lại bằng token mới, bảo agent gửi lại.
+
+Dùng `STATUS=400` để có lần giao `DEAD` ngay. Với `503`, hub thử lại 6 lần qua các tầng 10 giây, 1 phút, 5 phút, 30 phút, 2 giờ nên chỉ `DEAD` sau khoảng 2 giờ 36 phút; trong lúc đó agent vẫn đọc được các lần thử bằng `list_deliveries` (trạng thái `RETRYING`).

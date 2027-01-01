@@ -93,7 +93,7 @@ curl -si $API/v1/p/cafe/events -H "Authorization: Bearer $KEY_CHI_DOC" -H 'conte
 
 ## forbidden
 
-**403.** Không được phép (lỗi 403 chung không có mã riêng).
+**403.** Không được phép (lỗi 403 chung không có mã riêng). `/mcp` trả mã này khi request có header `Origin` ngoài `WEB_PUBLIC_URL` / `CORS_ORIGINS` (client không phải trình duyệt không gửi header này).
 **Sửa:** nhờ owner của project cấp role phù hợp.
 ```bash
 # xem "detail" để biết thao tác nào bị chặn
