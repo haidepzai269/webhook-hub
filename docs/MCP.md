@@ -9,7 +9,7 @@ Console → menu tài khoản → **Token cá nhân** (`/tokens`) → tạo toke
 | Mức | Agent làm được |
 |---|---|
 | Chỉ đọc | 10 công cụ đọc |
-| Toàn quyền | thêm `replay_delivery` |
+| Toàn quyền | thêm `replay_delivery` và 5 công cụ dựng đường đi |
 
 Token không bao giờ vượt vai trò của bạn trong project: `viewer` không replay được dù token toàn quyền. Token chỉ hiện **một lần**. Đổi hoặc đặt lại mật khẩu thu hồi mọi token.
 
@@ -40,6 +40,18 @@ MCP client khác: Streamable HTTP, không session, header `Authorization`. Reque
 | `list_sources`, `inspect_source` | không thấy sự kiện nào: hub đã nhận và từ chối gì |
 | `list_destinations`, `list_subscriptions` | sự kiện đi đâu, đích và đăng ký có đang bật |
 | `replay_delivery` | đích đã sửa: gửi lại một lần giao `DEAD` (giống nút Replay, ghi audit kèm token) |
+
+### Dựng đường đi (token toàn quyền)
+
+| Công cụ | Làm gì |
+|---|---|
+| `create_project` | project mới, bạn là owner |
+| `create_source` | nơi provider gửi vào (`github`, `sepay`, `stripe`, `generic`; PayOS nối ở console) |
+| `create_endpoint` | đích webhook **kèm subscription**; hub gọi challenge, trả `signingSecret` **một lần** |
+| `create_subscription` | thêm kiểu sự kiện cho một đích đã có |
+| `set_subscription_active` | bật hoặc tắt một subscription, không sửa gì khác |
+
+Quyền, trần (số project, số source) và audit giống console. `signingSecret` trả cho agent nằm trong lịch sử hội thoại của client; lỡ lộ thì xoay ở console. Đích phải trả lại `challenge` thì mới nhận sự kiện.
 
 Chỉ replay được bản `DEAD` mới nhất: gọi lần hai trả `conflict`, không gửi trùng. Lỗi có dạng `{error, message, fix}` như [ERRORS.md](ERRORS.md).
 
