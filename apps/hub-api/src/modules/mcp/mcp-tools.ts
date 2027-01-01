@@ -12,20 +12,21 @@ import { ProjectsController } from '../console/projects.controller';
 import { toErrorBody } from '../errors/service-exception.filter';
 import { REQUIRE_SCOPE_KEY } from '../service-api/require-scope.decorator';
 import { RequestWithPrincipal, TokenPrincipal } from '../service-api/principal';
+import { sendTestEvent, TEST_EVENT_TOOL, TestEventDeps } from './mcp-tools-test-event';
 
 /**
  * SPEC-mcp-agent CAP-3/CAP-4/CAP-5, mcp-tools.md. ADR-303: mỗi công cụ GỌI CHÍNH handler console — không truy vấn thứ
  * hai, không bộ lọc secret thứ hai. Scope đọc từ `@RequireScope`, mức đọc/ghi từ `@AllowPersonalToken` của handler đó
  * (ADR-304): handler không khai thì không dựng được công cụ.
  */
-export interface McpDeps {
+export interface McpDeps extends TestEventDeps {
   prisma: PrismaService;
   api: ApiController;
   projects: ProjectsController;
 }
 
 const INSTRUCTIONS =
-  'Webhook Hub. Start with list_projects and use its ids as projectId. Every tool only reads, except replay_delivery. ' +
+  'Webhook Hub. Start with list_projects and use its ids as projectId. Every tool only reads, except replay_delivery and send_test_event. ' +
   'To find why a webhook did not arrive: list_dlq (gave up) or list_deliveries (any status), then get_event for the destination, ' +
   'HTTP status and every attempt. If there is no event at all, use list_sources then inspect_source. ' +
   'replay_delivery sends a DEAD delivery again: do it after the destination is fixed; it needs a full-access token. ' +
@@ -142,6 +143,7 @@ const PROJECT_TOOLS: ProjectTool[] = [
 const AGENT_FIX: Record<string, string> = {
   not_found: 'Call list_projects and use a returned id as projectId, then take resource ids from the list_* tools of that project.',
   missing_scope: 'Your role in this project does not allow this. Ask a project owner for a higher role.',
+  source_inactive: 'The "MCP test events" source is turned off. Ask the user to turn it on in the console (Sources), or to archive it so a new one is created.',
 };
 
 /** Lỗi -> kết quả công cụ `isError` theo khuôn lỗi của hub (docs/ERRORS.md); 5xx không lộ chi tiết. */
@@ -157,7 +159,7 @@ function toolError(e: unknown, requestId: string, tool: string) {
   return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ ...body, fix }) }] };
 }
 
-export function buildMcpServer(deps: McpDeps, principal: TokenPrincipal, requestId: string): McpServer {
+export function buildMcpServer(deps: McpDeps, principal: TokenPrincipal, requestId: string, ip?: string): McpServer {
   const server = new McpServer({ name: 'webhook-hub', version: '1.0.0' }, { instructions: INSTRUCTIONS });
 
   const register = (name: string, operation: TokenOperation, description: string, shape: z.ZodRawShape, run: (args: any) => Promise<unknown>) => {
@@ -197,5 +199,6 @@ export function buildMcpServer(deps: McpDeps, principal: TokenPrincipal, request
       return redactSecrets(await tool.run(deps.api, scope.projectId, args, principal));
     });
   }
+  register(TEST_EVENT_TOOL.name, 'write', TEST_EVENT_TOOL.description, { projectId, ...TEST_EVENT_TOOL.args }, (a) => sendTestEvent(deps, { principal, requestId, ip }, a));
   return server;
 }

@@ -1,0 +1,7 @@
+# ADR-306 — MCP `send_test_event` gọi chính handler `POST /v1/p/:project/events`, source `api` riêng cho MCP (2027-01-01)
+
+**Vấn đề:** Agent cần gửi sự kiện thử đi đúng đường của service (SPEC-mcp-agent CAP-8), nhưng route đó xác thực bằng API key, và source `api` gắn với key — token cá nhân không có cả hai.
+
+**Chọn:** Công cụ gọi `ServiceApiController.publish` (kiểm body, catalog, trần dung lượng, rate limit theo source, chống trùng, raw_event + outbox rồi mới trả). Phần của `ApiKeyGuard`/body parser áp lại trong `mcp-tools-test-event.ts`: scope `publish:events` đọc từ `@RequireScope` của handler và so với `resolveProjectScope` (token chỉ đọc, viewer bị chặn), trần 100KB, chặn ký tự NUL. Nguồn là source `api` riêng của MCP (`api_mcp_<ulid>`), một cái mỗi project, tạo lười dưới khoá và trần source (QT9); header của request MCP không được lưu. Không cho `idempotencyKey` thì khoá = `mcp:` + `bodyHashKey([type, subject, data])`. Audit `event.test_sent` (kèm tokenId) ghi sau khi handler thành công. Không thêm lệnh Redis.
+
+**Đánh đổi:** Subscription giới hạn `sourceIds` khác không nhận sự kiện thử. Source MCP chiếm một chỗ trong trần 10. Khoá băm phụ thuộc thứ tự khoá trong `data`, và gửi lại nội dung cũ trả `duplicate` cho tới khi đổi khoá. Gọi handler trực tiếp: guard/interceptor mới thêm vào route đó phải được áp thêm ở công cụ. Audit nằm ngoài transaction ingest (lỗi ghi audit -> công cụ báo lỗi dù sự kiện đã lưu; gửi lại thì trùng).

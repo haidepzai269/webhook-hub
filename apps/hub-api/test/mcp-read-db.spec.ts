@@ -18,7 +18,7 @@ import { McpController } from '../src/modules/mcp/mcp.controller';
 
 const cfg = loadAuthConfig({ JWT_SECRET: 'j'.repeat(40), CSRF_SECRET: 'c'.repeat(40), SOCKET_TICKET_SECRET: 's'.repeat(40), OAUTH_COOKIE_SECRET: 'o'.repeat(40) });
 
-const WRITE_TOOLS = ['replay_delivery'];
+const WRITE_TOOLS = ['replay_delivery', 'send_test_event'];
 const READ_TOOLS = [
   'get_event',
   'get_overview',
@@ -231,7 +231,7 @@ describeDb('/mcp — công cụ đọc (story 4, Postgres, MCP client thật qua
     const { tools } = await c.listTools();
     const strip = (r: { json: any }) => ({ ...r.json, requestId: undefined });
     for (const t of tools.filter((x) => x.name !== 'list_projects')) {
-      const extra = t.name === 'get_event' ? { eventId: theirs.eventId } : t.name === 'inspect_source' ? { sourceId: theirs.sourceId } : t.name === 'replay_delivery' ? { deliveryId: theirs.deliveryId } : {};
+      const extra = t.name === 'get_event' ? { eventId: theirs.eventId } : t.name === 'inspect_source' ? { sourceId: theirs.sourceId } : t.name === 'replay_delivery' ? { deliveryId: theirs.deliveryId } : t.name === 'send_test_event' ? { type: 'order.created', data: {} } : {};
       const other = await call(c, t.name, { projectId: OTHER, ...extra });
       const none = await call(c, t.name, { projectId: randomUUID(), ...extra });
       expect([t.name, other.isError, other.json.error]).toEqual([t.name, true, 'not_found']);
