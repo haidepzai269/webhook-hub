@@ -9,7 +9,7 @@ Console → menu tài khoản → **Token cá nhân** (`/tokens`) → tạo toke
 | Mức | Agent làm được |
 |---|---|
 | Chỉ đọc | 10 công cụ đọc |
-| Toàn quyền | thêm `replay_delivery` |
+| Toàn quyền | thêm `replay_delivery` và 5 công cụ xoá / lưu trữ |
 
 Token không bao giờ vượt vai trò của bạn trong project: `viewer` không replay được dù token toàn quyền. Token chỉ hiện **một lần**. Đổi hoặc đặt lại mật khẩu thu hồi mọi token.
 
@@ -40,6 +40,10 @@ MCP client khác: Streamable HTTP, không session, header `Authorization`. Reque
 | `list_sources`, `inspect_source` | không thấy sự kiện nào: hub đã nhận và từ chối gì |
 | `list_destinations`, `list_subscriptions` | sự kiện đi đâu, đích và đăng ký có đang bật |
 | `replay_delivery` | đích đã sửa: gửi lại một lần giao `DEAD` (giống nút Replay, ghi audit kèm token) |
+| `delete_subscription`, `delete_destination` | xoá hẳn cấu hình chưa từng dùng (còn lịch sử giao / còn subscription thì trả `conflict`) |
+| `archive_source`, `archive_destination`, `archive_subscription` | gỡ khỏi luồng, giữ lịch sử. **Không hoàn tác** |
+
+Công cụ xoá / lưu trữ mang annotation `destructiveHint`; lưu trữ source còn xoá khoá provider đã lưu, và cần gỡ URL webhook ở phía provider bằng tay.
 
 Chỉ replay được bản `DEAD` mới nhất: gọi lần hai trả `conflict`, không gửi trùng. Lỗi có dạng `{error, message, fix}` như [ERRORS.md](ERRORS.md).
 
