@@ -76,6 +76,9 @@ function str(v: unknown, max: number): string {
   return typeof v === 'string' ? v.trim().slice(0, max) : '';
 }
 
+/** ADR-289: đăng nhập Google/GitHub mà dòng user (đã khoá) là admin -> không phát phiên. */
+export class OperatorSessionForbidden extends Error {}
+
 /**
  * SPEC-auth §5.2, §5.3, §5.8: đăng ký, đăng nhập, xoay vòng refresh, đăng xuất, thiết bị.
  * Token chỉ đi ra qua `IssuedSession` (controller đặt cookie), KHÔNG bao giờ nằm trong body.
@@ -256,6 +259,9 @@ export class AuthService {
     let reusedBy: string | null = null; // R-3: family bị thu hồi -> ngắt socket của user SAU commit
     const outcome: Outcome = await this.store.$transaction(async (tx) => {
       const idn = this.store.identity(tx);
+      // ADR-289: khoá user TRƯỚC khoá phiên. Nếu đang thăng cấp admin thì chờ, rồi đọc thấy phiên đã bị thu hồi.
+      const owner = await idn.findSessionUserId(sha256Hex(refreshToken));
+      if (owner) await idn.lockUserForSession(owner.userId);
       const row = await idn.lockSessionByTokenHash(sha256Hex(refreshToken));
       if (!row) return { kind: 'error', status: HttpStatus.UNAUTHORIZED, error: 'session_expired' };
       if (!verifyCsrfToken(this.cfg.csrfSecret, row.id, csrfCookie, csrfHeader)) return { kind: 'error', status: HttpStatus.FORBIDDEN, error: 'csrf_failed' };
@@ -501,7 +507,12 @@ export class AuthService {
     absoluteExpiresAt: Date | null,
     ctx: ReqCtx,
     tx?: Parameters<Parameters<AuthStore['$transaction']>[0]>[0],
+    opts: { forbidOperator?: boolean } = {},
   ): Promise<IssuedSession> {
+    // ADR-289: mọi phiên sinh ra DƯỚI khoá `FOR SHARE` dòng user — thăng cấp admin không lọt được phiên nào.
+    if (!tx) return this.store.$transaction((t) => this.issueSession(userId, familyId, absoluteExpiresAt, ctx, t, opts));
+    const locked = await this.store.identity(tx).lockUserForSession(userId);
+    if (opts.forbidOperator && locked?.isOperator) throw new OperatorSessionForbidden();
     const now = this.now();
     const refreshToken = newOpaqueToken();
     const idleExpiresAt = new Date(now.getTime() + this.cfg.refreshIdleDays * 86400_000);

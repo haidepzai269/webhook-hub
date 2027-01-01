@@ -444,8 +444,48 @@ describeDb('[AD:S1] nhật ký admin append-only + owner không thấy admin (Po
     const second = await ctrl.list({ actorId: admin, limit: '1', cursor: first.nextCursor! });
     expect(second.items[0].id).not.toBe(first.items[0].id);
     expect(BigInt(second.items[0].id) < BigInt(first.items[0].id)).toBe(true);
-    expect(first.items[0]).toMatchObject({ actorId: admin, actorEmail: `ad-op-${run}@t.vn` });
+    // S2: đúng các cột của SPEC §4.1 — không id người, không IP, không requestId.
+    expect(Object.keys(first.items[0]).sort()).toEqual(['action', 'actorEmail', 'at', 'id', 'meta', 'reason', 'targetKind', 'targetLabel']);
+    expect(first.items[0]).toMatchObject({ actorEmail: `ad-op-${run}@t.vn` });
     await expect(ctrl.list({ limit: '0' })).rejects.toMatchObject({ status: 400 });
-    await expect(ctrl.list({ cursor: 'rac' })).rejects.toMatchObject({ status: 400 });
+    await expect(ctrl.list({ limit: '101' })).rejects.toMatchObject({ status: 400 });
+    await expect(ctrl.list({ cursor: 'rac' })).rejects.toMatchObject({ status: 400, response: { error: 'invalid_cursor' } });
+  });
+
+  it('[AD:S2-3] GET /admin/audit: lọc actor/action/target/from-to, ẩn project.view, ký tự đại diện là chữ thường', async () => {
+    const ctrl = new AdminAuditController(svc);
+    const mine = { actorId: admin };
+    await svc.adminAudit().insert({ actorId: admin, action: 'account.lock', targetKind: 'account', targetLabel: `a_%${run}@t.vn`, reason: 'lý do đủ mười ký tự' });
+    const labels = async (q: Record<string, string>) => (await ctrl.list({ ...mine, limit: '100', ...q })).items.map((i) => i.action);
+    expect(await labels({ action: 'account.' })).toEqual(['account.lock']);
+    expect(await labels({ target: `a_%${run}` })).toEqual(['account.lock']);
+    expect(await labels({ target: `a__${run}` })).toEqual([]); // `_` không phải đại diện
+    expect((await labels({ actor: `AD-OP-${run}` })).length).toBeGreaterThan(1);
+    expect(await labels({ actor: '%' })).toEqual([]);
+    const hidden = await labels({ hideViews: '1' });
+    expect(hidden).toContain('account.lock');
+    expect(hidden).not.toContain('project.view');
+    expect(await labels({ hideViews: '1', action: 'project.view' })).toContain('project.view');
+    expect(await labels({ from: '2999-01-01T00:00:00Z' })).toEqual([]);
+    expect(await labels({ to: '2000-01-01T00:00:00Z' })).toEqual([]);
+    await expect(ctrl.list({ action: "x'--" })).rejects.toMatchObject({ status: 400 });
+    await expect(ctrl.list({ from: 'hom-qua' })).rejects.toMatchObject({ status: 400 });
+    await expect(ctrl.list({ actor: ['a', 'b'] as any })).rejects.toMatchObject({ status: 400 });
+    await expect(ctrl.list({ cursor: 'x', before: 'y' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('[AD:S2-4] GET /admin/audit: after= quay lại trang mới hơn đúng dòng đã qua', async () => {
+    for (const n of [1, 2, 3]) await svc.adminAudit().insert({ actorId: admin, action: 'signal.seen', targetKind: 'signal', targetLabel: `page-${n}` });
+    const ctrl = new AdminAuditController(svc);
+    const first = await ctrl.list({ actorId: admin, limit: '1' });
+    expect(first.prevCursor).toBeNull();
+    const second = await ctrl.list({ actorId: admin, limit: '1', before: first.nextCursor! });
+    const third = await ctrl.list({ actorId: admin, limit: '1', before: second.nextCursor! });
+    // từ trang 3 quay lại PHẢI ra trang 2 (liền kề), không phải trang mới nhất — bắt lỗi sắp sai chiều
+    const back = await ctrl.list({ actorId: admin, limit: '1', after: third.prevCursor! });
+    expect(back.items[0].id).toBe(second.items[0].id);
+    const top = await ctrl.list({ actorId: admin, limit: '1', after: back.prevCursor! });
+    expect(top.items[0].id).toBe(first.items[0].id);
+    expect(top.prevCursor).toBeNull();
   });
 });

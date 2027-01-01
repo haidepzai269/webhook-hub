@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '@hub/database';
 import { logger, MAIL_SENDER, MailSender, mailTemplates, maskEmail, normalizeEmail } from '@hub/common';
 import { AUTH_CONFIG, AuthConfig } from './auth-config';
-import { AuthService, ReqCtx } from './auth.service';
+import { AuthService, ReqCtx, OperatorSessionForbidden } from './auth.service';
 import { authError } from './auth-errors';
 import { UserPrincipal } from '../service-api/principal';
 import { CallbackResult } from './github-oauth.service';
@@ -142,7 +142,7 @@ export class GoogleOAuthService {
     const bySub = await idn.findUserByGoogleSub(p.sub);
     if (bySub) {
       if (bySub.isOperator) return { redirect: this.web('/login?error=operator_google_forbidden') };
-      return { redirect: done, session: await this.login(bySub.id, ctx) };
+      return this.signIn(done, bySub.id, ctx);
     }
     const email = normalizeEmail(p.email);
     const byEmail = await idn.findUserByEmail(email);
@@ -171,7 +171,7 @@ export class GoogleOAuthService {
       void this.mail
         .send({ to: byEmail.email, ...mailTemplates.googleLinked(p.name) })
         .catch((err) => logger.warn({ err: (err as Error).message, to: maskEmail(byEmail.email) }, 'Gửi mail google.linked thất bại'));
-      return { redirect: done, session: await this.login(byEmail.id, ctx) };
+      return this.signIn(done, byEmail.id, ctx);
     }
     let created: { userId: string };
     try {
@@ -180,7 +180,7 @@ export class GoogleOAuthService {
       if ((e as { code?: string })?.code === 'P2002' && retry) return this.match(p, next, ctx, false);
       throw e;
     }
-    return { redirect: done, session: await this.login(created.userId, ctx) };
+    return this.signIn(done, created.userId, ctx);
   }
 
   /** `POST /auth/google/unlink`: chỉ khi còn cách đăng nhập khác (mật khẩu hoặc GitHub) -> không thì 409 last_login_method. */
@@ -196,8 +196,18 @@ export class GoogleOAuthService {
     await idn.recordAuthAudit({ userId: user.id, action: 'google.unlinked', ip: ctx.ip });
   }
 
+  /** Phát phiên; thăng cấp admin xen giữa lúc kiểm `isOperator` và lúc phát -> vẫn bị chặn (ADR-289). */
+  private async signIn(redirect: string, userId: string, ctx: ReqCtx): Promise<CallbackResult> {
+    try {
+      return { redirect, session: await this.login(userId, ctx) };
+    } catch (e) {
+      if (e instanceof OperatorSessionForbidden) return { redirect: this.web('/login?error=operator_google_forbidden') };
+      throw e;
+    }
+  }
+
   private async login(userId: string, ctx: ReqCtx) {
-    const s = await this.auth.issueSession(userId, null, null, ctx);
+    const s = await this.auth.issueSession(userId, null, null, ctx, undefined, { forbidOperator: true });
     await this.prisma.identity().recordAuthAudit({ userId, action: 'auth.login_succeeded', ip: ctx.ip, meta: { via: 'google' } });
     return s;
   }

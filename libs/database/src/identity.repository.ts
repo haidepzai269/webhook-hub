@@ -54,6 +54,8 @@ export interface SessionRow {
   absoluteExpiresAt: Date;
 }
 
+export type PromoteOperatorResult = 'promoted' | 'already' | 'not_found' | 'unverified' | 'no_password';
+
 /**
  * SPEC-auth §5.1: chỗ DUY NHẤT chạm bảng danh tính (`users`, `project_members`, `auth_sessions`, `email_tokens`,
  * `auth_audit`, và tạo `projects` cho người dùng). Các bảng này được tra TRƯỚC khi biết tenant nên không đi qua
@@ -62,6 +64,11 @@ export interface SessionRow {
  */
 export class IdentityRepository {
   constructor(private readonly db: Db) {}
+
+  /** Chạy trong MỘT transaction; `db` đã là transaction thì dùng luôn. */
+  private atomically<T>(fn: (db: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    return '$transaction' in this.db ? (this.db as PrismaClient).$transaction(fn) : fn(this.db);
+  }
 
   // ---------------------------------------------------------------- users
 
@@ -137,6 +144,7 @@ export class IdentityRepository {
   /**
    * Seed (SPEC-auth §5.1): operator từ env. Tạo nếu chưa có; đã có thì CHỈ bảo đảm `isOperator` + đã xác minh,
    * KHÔNG ghi đè mật khẩu (operator có thể đã đổi mật khẩu qua API — seed chạy mỗi lần khởi động).
+   * ADR-289: user CÓ SẴN được thăng cấp THẬT thì thu hồi mọi phiên trong cùng transaction.
    */
   async ensureOperator(data: { email: string; name: string; passwordHash: string }, now = new Date()) {
     const existing = await this.db.user.findUnique({ where: { email: data.email } });
@@ -144,10 +152,36 @@ export class IdentityRepository {
       return this.db.user.create({ data: { ...data, isOperator: true, emailVerifiedAt: now } });
     }
     if (existing.isOperator && existing.emailVerifiedAt) return existing;
-    return this.db.user.update({
-      where: { id: existing.id },
-      data: { isOperator: true, emailVerifiedAt: existing.emailVerifiedAt ?? now },
+    return this.atomically(async (db) => {
+      // UPDATE có điều kiện: hai tiến trình seed song song chỉ một bên "thăng cấp thật".
+      const { count } = await db.user.updateMany({ where: { id: existing.id, isOperator: false }, data: { isOperator: true } });
+      await db.user.updateMany({ where: { id: existing.id, emailVerifiedAt: null }, data: { emailVerifiedAt: now } });
+      if (count > 0) await new IdentityRepository(db).revokeUserSessions(existing.id, 'operator_promoted', now);
+      return db.user.findUniqueOrThrow({ where: { id: existing.id } });
     });
+  }
+
+  /**
+   * Admin S2 (ADR-0276): thăng cấp MỘT user có sẵn lên admin theo `OPERATOR_EMAILS`. Điều kiện nằm trong WHERE của
+   * chính câu UPDATE (không đọc-rồi-ghi): email đã xác minh VÀ đã có `passwordHash`. Không tạo user, không giáng cấp.
+   * ADR-289: CÙNG transaction, câu lệnh RIÊNG thu hồi mọi phiên. UPDATE giữ khoá dòng user tới COMMIT; mọi chỗ tạo phiên
+   * lấy `FOR SHARE` dòng đó trước (`lockUserForSession`) nên hoặc đã commit (câu thu hồi, snapshot mới ở READ COMMITTED,
+   * nhìn thấy) hoặc phải chờ rồi đọc `is_operator = true`. Một câu CTE KHÔNG đủ: snapshot của nó có trước lúc chờ khoá.
+   */
+  async promoteOperator(email: string, now = new Date()): Promise<PromoteOperatorResult> {
+    const promoted = await this.atomically(async (db) => {
+      const rows = await db.$queryRaw<{ id: string }[]>`
+        UPDATE hub.users SET is_operator = true
+        WHERE email = ${email} AND is_operator = false AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL
+        RETURNING id`;
+      for (const { id } of rows) await new IdentityRepository(db).revokeUserSessions(id, 'operator_promoted', now);
+      return rows.length > 0;
+    });
+    if (promoted) return 'promoted';
+    const user = await this.db.user.findUnique({ where: { email }, select: { isOperator: true, emailVerifiedAt: true } });
+    if (!user) return 'not_found';
+    if (user.isOperator) return 'already';
+    return user.emailVerifiedAt ? 'no_password' : 'unverified';
   }
 
   // ---------------------------------------------------------------- projects + membership
@@ -315,6 +349,21 @@ export class IdentityRepository {
   }
 
   // ---------------------------------------------------------------- sessions (SPEC-auth §5.3)
+
+  /**
+   * ADR-289: CHỈ gọi trong transaction, TRƯỚC khi tạo / xoay phiên (và trước khi khoá dòng phiên — thứ tự khoá user ->
+   * session, khớp thăng cấp admin và đổi mật khẩu). `FOR SHARE` chờ lượt đang sửa dòng user rồi đọc bản mới nhất.
+   */
+  async lockUserForSession(userId: string): Promise<{ isOperator: boolean } | null> {
+    const rows = await this.db.$queryRaw<{ isOperator: boolean }[]>`
+      SELECT is_operator AS "isOperator" FROM hub.users WHERE id = ${userId}::uuid FOR SHARE`;
+    return rows[0] ?? null;
+  }
+
+  /** Đọc KHÔNG khoá, chỉ để biết phải khoá user nào trước `lockSessionByTokenHash`. */
+  findSessionUserId(tokenHash: string) {
+    return this.db.authSession.findUnique({ where: { tokenHash }, select: { userId: true } });
+  }
 
   createSession(data: {
     userId: string;

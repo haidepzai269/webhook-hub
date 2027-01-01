@@ -40,8 +40,10 @@ export function useAuthBooting(): boolean {
  * ADR-238: KHÔNG ẩn cây nữa (trang trắng 10–60s lúc Render cold start). Khung app + trang render ngay với khung chờ; dữ
  * liệu bảo vệ vẫn không thể hiện trước khi auth xong vì mọi request `/api/v1/*` bị giữ ở cổng (`lib/hub/auth-gate.ts`)
  * tới khi phiên xác nhận + project đã chọn. Socket chỉ nối sau đó.
+ *
+ * `realtime={false}` (khu admin): không nối socket của dự án đang nhớ.
  */
-export function AuthGuard({ children }: { children: ReactNode }) {
+export function AuthGuard({ children, realtime = true }: { children: ReactNode; realtime?: boolean }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [phase, setPhase] = useState<BootPhase>("pending");
@@ -72,7 +74,7 @@ export function AuthGuard({ children }: { children: ReactNode }) {
 
   return (
     <BootPhaseContext.Provider value={phase}>
-      {phase === "ok" && <Realtime />}
+      {realtime && phase === "ok" && <Realtime />}
       {children}
       {(phase === "slow" || phase === "failed") && (
         <BootNotice failed={phase === "failed"} onRetry={() => setAttempt((a) => a + 1)} />

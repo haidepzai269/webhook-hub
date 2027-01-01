@@ -257,6 +257,10 @@ services:
       # Escape `$$` trong `.env`. Không đặt -> seed bỏ qua operator, không ai đăng nhập được console.
       - OPERATOR_EMAIL=${OPERATOR_EMAIL:-}
       - OPERATOR_PASSWORD_HASH=${OPERATOR_PASSWORD_HASH:-}
+      # Admin S2 (ADR-0276): CSV email được cấp thêm quyền admin — chỉ user có sẵn, đã xác minh, đã đặt mật khẩu.
+      - OPERATOR_EMAILS=${OPERATOR_EMAILS:-}
+      # Admin S2: công tắc khoá tài khoản/project (S3a, S3b). Mặc định BẬT; 0/false = tắt khẩn cấp.
+      - ADMIN_LOCKS_ENABLED=${ADMIN_LOCKS_ENABLED:-1}
       # Mỗi secret ≥ 32 ký tự, KHÁC nhau, khác JWT_SECRET — thiếu thì hub-api process.exit(1). Không default.
       - CSRF_SECRET=${CSRF_SECRET}
       - SOCKET_TICKET_SECRET=${SOCKET_TICKET_SECRET}
