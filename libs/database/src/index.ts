@@ -2,6 +2,7 @@ export * from './prisma.service';
 export * from './tenant-scoped.repository';
 export * from './constants';
 export * from './identity.repository';
+export * from './token-audit-context';
 export * from './admin-audit.repository';
 export * from './operator-emails';
 

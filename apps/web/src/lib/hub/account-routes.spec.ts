@@ -16,12 +16,12 @@ describe("account-routes", () => {
   const ids = (m: Parameters<typeof accountMenuItems>[0]) => accountMenuItems(m).map((i) => i.id);
 
   it("đường tầng tài khoản không nằm dưới /dashboard (không sidebar dự án)", () => {
-    expect(ACCOUNT_ROUTES).toEqual({ projects: "/projects", alerts: "/alerts", settings: "/settings", admin: "/admin" });
+    expect(ACCOUNT_ROUTES).toEqual({ projects: "/projects", alerts: "/alerts", settings: "/settings", tokens: "/tokens", admin: "/admin" });
   });
 
-  it("operator: Cảnh báo + Cài đặt + Khu admin", () => {
-    expect(ids(me(true))).toEqual(["alerts", "settings", "admin"]);
-    expect(ids(me(true, ["developer"]))).toEqual(["alerts", "settings", "admin"]);
+  it("operator: Cảnh báo + Cài đặt + Token cá nhân + Khu admin", () => {
+    expect(ids(me(true))).toEqual(["alerts", "settings", "tokens", "admin"]);
+    expect(ids(me(true, ["developer"]))).toEqual(["alerts", "settings", "tokens", "admin"]);
   });
 
   it("[AD:S2-10] mục Khu admin CHỈ có khi isOperator", () => {
@@ -29,13 +29,13 @@ describe("account-routes", () => {
     for (const m of [me(false, ["owner"]), me(false, ["developer", "viewer"]), me(false), null]) expect(ids(m)).not.toContain("admin");
   });
 
-  it("owner của ít nhất một dự án (không operator): chỉ Cảnh báo (ADR-190 — cảnh báo dung lượng dự án mình)", () => {
-    expect(ids(me(false, ["developer", "owner"]))).toEqual(["alerts"]);
+  it("owner của ít nhất một dự án (không operator): Cảnh báo, không Cài đặt (ADR-190 — cảnh báo dung lượng dự án mình)", () => {
+    expect(ids(me(false, ["developer", "owner"]))).toEqual(["alerts", "tokens"]);
   });
 
-  it("developer/viewer hoặc chưa nạp /auth/me: không mục nào", () => {
-    expect(ids(me(false, ["developer", "viewer"]))).toEqual([]);
-    expect(ids(me(false))).toEqual([]);
+  it("token cá nhân: mọi người đã đăng nhập (token không vượt vai trò của chính họ); chưa nạp /auth/me: không mục nào", () => {
+    expect(ids(me(false, ["developer", "viewer"]))).toEqual(["tokens"]);
+    expect(ids(me(false))).toEqual(["tokens"]);
     expect(ids(null)).toEqual([]);
   });
 
@@ -90,13 +90,14 @@ describe("account-routes: đường quay về & điều hướng tầng tài kho
       ["projects", false],
       ["alerts", true],
       ["settings", false],
+      ["tokens", false],
       ["admin", false],
     ]);
     expect(
       accountNavEntries({ user: { isOperator: false }, memberships: [{ role: "developer" }] }, "/projects").map(
         (i) => i.id,
       ),
-    ).toEqual(["projects"]);
+    ).toEqual(["projects", "tokens"]);
     expect(accountNavEntries(null, "/projects").map((i) => i.id)).toEqual(["projects"]);
   });
 });

@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { MemberRole, PrismaService } from '@hub/database';
-import { logger, ROLE_SCOPES } from '@hub/common';
+import { logger, READ_SCOPES, ROLE_SCOPES } from '@hub/common';
 import { RequestWithPrincipal, UserPrincipal } from '../service-api/principal';
 import { REQUIRE_SCOPE_KEY, scopeNotDeclared } from '../service-api/require-scope.decorator';
 import { AdminAuditService } from '../admin/admin-audit.service';
@@ -40,7 +40,17 @@ export async function resolveProjectScope(prisma: ScopeStore, raw: unknown, prin
   if (typeof projectId !== 'string' || !UUID_RE.test(projectId)) throw new HttpException(PROJECT_NOT_FOUND, HttpStatus.NOT_FOUND);
   const [project, role] = await Promise.all([prisma.findProjectById(projectId), prisma.identity().findMembershipRole(principal.id, projectId)]);
   if (!project || (!role && !principal.isOperator)) throw new HttpException(PROJECT_NOT_FOUND, HttpStatus.NOT_FOUND);
-  return { projectId, role, scopes: [...ROLE_SCOPES[role ?? 'owner']], viaOperator: !role, projectSlug: project.slug ?? projectId };
+  const all = ROLE_SCOPES[role ?? 'owner'];
+  // ADR-302: token chỉ đọc = scope của vai trò ∩ scope đọc.
+  const scopes = principal.token?.access === 'read' ? all.filter((s) => READ_SCOPES.includes(s)) : [...all];
+  return { projectId, role, scopes, viaOperator: !role, projectSlug: project.slug ?? projectId };
+}
+
+/** 403 `missing_scope` — console (`ProjectScopeGuard`) và `/mcp` cùng một câu trả lời. */
+export function assertScope(scope: ProjectScope, required: string): void {
+  if (!scope.scopes.includes(required)) {
+    throw new HttpException({ error: 'missing_scope', message: `Role hiện tại không có quyền ${required}`, required }, HttpStatus.FORBIDDEN);
+  }
 }
 
 /**
@@ -83,9 +93,7 @@ export class ProjectScopeGuard implements CanActivate {
       logger.error({ path: req.path, method: req.method }, 'ProjectScopeGuard: route không khai @RequireScope -> 500 (R-8)');
       scopeNotDeclared(`${req.method ?? ''} ${req.path ?? ''}`.trim());
     }
-    if (!scope.scopes.includes(required)) {
-      throw new HttpException({ error: 'missing_scope', message: `Role hiện tại không có quyền ${required}`, required }, HttpStatus.FORBIDDEN);
-    }
+    assertScope(scope, required);
 
     if (scope.viaOperator) {
       // Ghi TRƯỚC khi handler chạy; fail-đóng (lỗi ghi -> lỗi request): "mỗi lần vào đều có dấu vết".

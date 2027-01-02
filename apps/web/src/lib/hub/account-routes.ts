@@ -5,9 +5,9 @@
  */
 import type { MessageKey } from "../i18n/dictionary";
 
-export const ACCOUNT_ROUTES = { projects: "/projects", alerts: "/alerts", settings: "/settings", admin: "/admin" } as const;
+export const ACCOUNT_ROUTES = { projects: "/projects", alerts: "/alerts", settings: "/settings", tokens: "/tokens", admin: "/admin" } as const;
 
-export type AccountMenuId = "alerts" | "settings" | "admin";
+export type AccountMenuId = "alerts" | "settings" | "tokens" | "admin";
 
 export interface AccountMenuEntry {
   id: AccountMenuId;
@@ -25,6 +25,7 @@ export interface AccountMeLike {
  * Mục tầng tài khoản theo vai trò — giữ đúng điều kiện cũ của sidebar:
  * - Cảnh báo: operator (mọi cảnh báo) HOẶC owner của ít nhất một dự án (chỉ cảnh báo dung lượng dự án mình — ADR-190).
  * - Cài đặt: chỉ operator (hiện chỉ có email cảnh báo — CB5).
+ * - Token cá nhân: mọi người đã đăng nhập (token gắn người, không vượt vai trò của họ).
  * - Khu admin (`/admin`, Admin S2): chỉ admin (`isOperator`).
  */
 export function accountMenuItems(me: AccountMeLike | null | undefined): AccountMenuEntry[] {
@@ -34,6 +35,7 @@ export function accountMenuItems(me: AccountMeLike | null | undefined): AccountM
   const items: AccountMenuEntry[] = [];
   if (operator || owner) items.push({ id: "alerts", titleKey: "nav.item.alerts", url: ACCOUNT_ROUTES.alerts });
   if (operator) items.push({ id: "settings", titleKey: "nav.item.settings", url: ACCOUNT_ROUTES.settings });
+  items.push({ id: "tokens", titleKey: "nav.item.tokens", url: ACCOUNT_ROUTES.tokens });
   if (operator) items.push({ id: "admin", titleKey: "nav.item.admin", url: ACCOUNT_ROUTES.admin });
   return items;
 }
@@ -85,7 +87,7 @@ export interface AccountNavEntry {
   active: boolean;
 }
 
-/** Điều hướng gọn của tầng tài khoản: Tất cả dự án + (theo vai trò) Cảnh báo, Cài đặt; đánh dấu mục đang mở. */
+/** Điều hướng gọn của tầng tài khoản: Tất cả dự án + (theo vai trò) Cảnh báo, Cài đặt + Token cá nhân; đánh dấu mục đang mở. */
 export function accountNavEntries(me: AccountMeLike | null | undefined, pathname: string): AccountNavEntry[] {
   const base = [
     {

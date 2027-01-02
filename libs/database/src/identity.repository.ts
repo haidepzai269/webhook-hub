@@ -44,6 +44,22 @@ export interface AlertEmailRecipient {
   mutedProjects: string[];
 }
 
+export type PersonalTokenAccessCode = 'read' | 'full';
+
+/** Cột được phép ra khỏi DB khi trả cho người dùng — KHÔNG có `tokenHash`. */
+const PERSONAL_TOKEN_VIEW = {
+  id: true,
+  name: true,
+  tokenPrefix: true,
+  access: true,
+  expiresAt: true,
+  lastUsedAt: true,
+  revokedAt: true,
+  createdAt: true,
+} satisfies Prisma.PersonalAccessTokenSelect;
+
+export type PersonalTokenRow = Prisma.PersonalAccessTokenGetPayload<{ select: typeof PERSONAL_TOKEN_VIEW }>;
+
 export interface SessionRow {
   id: string;
   userId: string;
@@ -59,7 +75,7 @@ export type PromoteOperatorResult = 'promoted' | 'already' | 'not_found' | 'unve
 
 /**
  * SPEC-auth §5.1: chỗ DUY NHẤT chạm bảng danh tính (`users`, `project_members`, `auth_sessions`, `email_tokens`,
- * `auth_audit`, và tạo `projects` cho người dùng). Các bảng này được tra TRƯỚC khi biết tenant nên không đi qua
+ * `auth_audit`, `personal_access_tokens`, và tạo `projects` cho người dùng). Các bảng này được tra TRƯỚC khi biết tenant nên không đi qua
  * `TenantScopedRepository`; mọi truy vấn có tên rõ ràng ở đây (gate BB-5 chặn `prisma.user.` … ở nơi khác).
  * Truyền `tx` để chạy trong transaction của người gọi.
  */
@@ -147,7 +163,7 @@ export class IdentityRepository {
    * - email CHƯA xác minh: chưa ai chứng minh sở hữu hộp thư, mật khẩu đang có là của "ai đó đã đăng ký" -> nhận lại tài
    *   khoản (`claimAccount`): mật khẩu từ env, xoá dấu vết người trước, rồi thăng cấp;
    * - đã xác minh: KHÔNG ghi đè mật khẩu (operator có thể đã đổi qua API — seed chạy mỗi lần khởi động), chỉ thăng cấp
-   *   và thu hồi phiên khi thăng cấp THẬT (ADR-289).
+   *   và thu hồi phiên + token cá nhân khi thăng cấp THẬT (ADR-289/308).
    */
   async ensureOperator(data: { email: string; name: string; passwordHash: string }, now = new Date()) {
     let existing = await this.db.user.findUnique({ where: { email: data.email } });
@@ -169,7 +185,7 @@ export class IdentityRepository {
         await idn.recordAuthAudit({ userId: id, action: 'user.account_claimed', meta: { via: 'seed' } });
       } else if (!current.isOperator) {
         await db.user.update({ where: { id }, data: { isOperator: true } });
-        await idn.revokeUserSessions(id, 'operator_promoted', now);
+        await idn.revokeCredentialsOnPromotion(id, now);
       }
       return db.user.findUniqueOrThrow({ where: { id } });
     });
@@ -179,7 +195,7 @@ export class IdentityRepository {
    * Admin S2 (ADR-0276): thăng cấp MỘT user có sẵn lên admin theo `OPERATOR_EMAILS`. Điều kiện nằm trong WHERE của
    * chính câu UPDATE (không đọc-rồi-ghi): email đã xác minh VÀ đã có `passwordHash`. Không tạo user, không giáng cấp.
    * ADR-289: CÙNG transaction, câu lệnh RIÊNG thu hồi mọi phiên. UPDATE giữ khoá dòng user tới COMMIT; mọi chỗ tạo phiên
-   * lấy `FOR SHARE` dòng đó trước (`lockUserForSession`) nên hoặc đã commit (câu thu hồi, snapshot mới ở READ COMMITTED,
+   * lấy `FOR SHARE` dòng đó trước (`lockUserForSession`; tạo token cá nhân dùng `lockUserForShare`) nên hoặc đã commit (câu thu hồi, snapshot mới ở READ COMMITTED,
    * nhìn thấy) hoặc phải chờ rồi đọc `is_operator = true`. Một câu CTE KHÔNG đủ: snapshot của nó có trước lúc chờ khoá.
    */
   async promoteOperator(email: string, now = new Date()): Promise<PromoteOperatorResult> {
@@ -188,7 +204,7 @@ export class IdentityRepository {
         UPDATE hub.users SET is_operator = true
         WHERE email = ${email} AND is_operator = false AND email_verified_at IS NOT NULL AND password_hash IS NOT NULL
         RETURNING id`;
-      for (const { id } of rows) await new IdentityRepository(db).revokeUserSessions(id, 'operator_promoted', now);
+      for (const { id } of rows) await new IdentityRepository(db).revokeCredentialsOnPromotion(id, now);
       return rows.length > 0;
     });
     if (promoted) return 'promoted';
@@ -196,6 +212,15 @@ export class IdentityRepository {
     if (!user) return 'not_found';
     if (user.isOperator) return 'already';
     return user.emailVerifiedAt ? 'no_password' : 'unverified';
+  }
+
+  /**
+   * ADR-289 + ADR-308: mọi thứ phát ra TRƯỚC khi thành admin (phiên, token cá nhân) chết ngay. CHỈ gọi trong transaction,
+   * SAU khi đã ghi dòng user (khoá) — câu thu hồi dùng snapshot mới nên thấy cả phiên/token vừa commit.
+   */
+  private async revokeCredentialsOnPromotion(userId: string, at: Date): Promise<void> {
+    await this.revokeUserSessions(userId, 'operator_promoted', at);
+    await this.revokeUserPersonalTokens(userId, at);
   }
 
   // ---------------------------------------------------------------- projects + membership
@@ -485,11 +510,83 @@ export class IdentityRepository {
     return this.db.authSession.findUnique({ where: { id }, select: { id: true, userId: true, familyId: true, revokedAt: true } });
   }
 
+  // ---------------------------------------------------------------- token cá nhân (SPEC-mcp-agent CAP-1)
+
+  /**
+   * CHỈ gọi trong transaction: khoá chia sẻ dòng user. Xung đột với mọi lệnh ghi dòng đó (đổi/đặt lại mật khẩu, "nhận lại
+   * tài khoản") -> chờ tới khi họ COMMIT, câu lệnh SAU đó đọc được trạng thái đã thu hồi.
+   */
+  async lockUserForShare(userId: string): Promise<void> {
+    await this.db.$queryRaw`SELECT id FROM "hub"."users" WHERE id = ${userId}::uuid FOR SHARE`;
+  }
+
+  /**
+   * CHỈ gọi trong transaction: khoá theo user (advisory xact lock) rồi đếm token còn sống (chưa thu hồi, chưa hết
+   * hạn) — hai request tạo song song không vượt trần.
+   */
+  async lockAndCountLivePersonalTokens(userId: string, now: Date): Promise<number> {
+    await this.db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'personal-token:' + userId}, 0))`;
+    return this.db.personalAccessToken.count({ where: { userId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } });
+  }
+
+  createPersonalToken(data: {
+    userId: string;
+    name: string;
+    tokenPrefix: string;
+    tokenHash: string;
+    access: PersonalTokenAccessCode;
+    expiresAt: Date | null;
+    createdAt: Date;
+  }): Promise<PersonalTokenRow> {
+    return this.db.personalAccessToken.create({ data, select: PERSONAL_TOKEN_VIEW });
+  }
+
+  /** Mọi token của một người (kể cả đã thu hồi / hết hạn), mới nhất trước. */
+  listPersonalTokens(userId: string): Promise<PersonalTokenRow[]> {
+    return this.db.personalAccessToken.findMany({ where: { userId }, select: PERSONAL_TOKEN_VIEW, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+  }
+
+  /** Thu hồi token CỦA `userId`; 0 = không có / của người khác / đã thu hồi (mốc cũ giữ nguyên). */
+  async revokePersonalToken(userId: string, id: string, at: Date): Promise<number> {
+    const r = await this.db.personalAccessToken.updateMany({ where: { id, userId, revokedAt: null }, data: { revokedAt: at } });
+    return r.count;
+  }
+
+  findPersonalToken(userId: string, id: string): Promise<PersonalTokenRow | null> {
+    return this.db.personalAccessToken.findFirst({ where: { id, userId }, select: PERSONAL_TOKEN_VIEW });
+  }
+
+  /** Xác thực Bearer: tra theo sha256 (unique index) kèm chủ token. */
+  findPersonalTokenByHash(tokenHash: string) {
+    return this.db.personalAccessToken.findUnique({
+      where: { tokenHash },
+      select: {
+        id: true,
+        tokenHash: true,
+        access: true,
+        expiresAt: true,
+        revokedAt: true,
+        lastUsedAt: true,
+        user: { select: { id: true, email: true, name: true, emailVerifiedAt: true } },
+      },
+    });
+  }
+
+  /** Điều kiện `staleBefore` để request song song không ghi chồng. */
+  async touchPersonalTokenLastUsed(id: string, at: Date, staleBefore: Date): Promise<void> {
+    await this.db.personalAccessToken.updateMany({ where: { id, OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: staleBefore } }] }, data: { lastUsedAt: at } });
+  }
+
+  async revokeUserPersonalTokens(userId: string, at: Date): Promise<number> {
+    const r = await this.db.personalAccessToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: at } });
+    return r.count;
+  }
+
   // ---------------------------------------------------------------- mật khẩu + xác minh (SPEC-auth §5.2, AU2)
 
   /**
    * N-1 (review AU vòng 2, ADR-121): người chứng minh được hộp thư nhận tài khoản — xoá mọi thứ do người đặt mật khẩu
-   * TRƯỚC đó để lại: tên hiển thị, githubId, lời mời họ gửi còn chờ, mọi token email chờ, mọi phiên. Trả id các project
+   * TRƯỚC đó để lại: token cá nhân, tên hiển thị, githubId, lời mời họ gửi còn chờ, mọi token email chờ, mọi phiên. Trả id các project
    * mà user là thành viên DUY NHẤT (người gọi thu hồi key của chúng — key do người nắm tài khoản trước đó tạo).
    */
   async resetClaimedAccount(userId: string, email: string, name: string, reason: string, at: Date): Promise<string[]> {
@@ -497,6 +594,7 @@ export class IdentityRepository {
     await this.db.emailToken.updateMany({ where: { invitedBy: userId, purpose: 'invite', usedAt: null }, data: { usedAt: at } });
     await this.db.emailToken.updateMany({ where: { email, purpose: { in: ['verify_email', 'reset_password'] }, usedAt: null }, data: { usedAt: at } });
     await this.revokeUserSessions(userId, reason, at);
+    await this.revokeUserPersonalTokens(userId, at);
     const mine = await this.db.projectMember.findMany({ where: { userId }, select: { tenantId: true } });
     const sole: string[] = [];
     for (const { tenantId } of mine) if ((await this.db.projectMember.count({ where: { tenantId } })) === 1) sole.push(tenantId);
@@ -523,8 +621,12 @@ export class IdentityRepository {
   }
 
   /** `passwordHash = null`: bỏ mật khẩu đang chờ của người đăng ký trước (nhận tài khoản bằng Google, ADR-127). */
-  updatePassword(userId: string, passwordHash: string | null, at: Date) {
-    return this.db.user.update({ where: { id: userId }, data: { passwordHash, passwordChangedAt: at } });
+  async updatePassword(userId: string, passwordHash: string | null, at: Date) {
+    // Ghi dòng user TRƯỚC (khoá): request đang tạo token (FOR SHARE) xong hẳn hoặc phải chờ, rồi mới thu hồi.
+    const user = await this.db.user.update({ where: { id: userId }, data: { passwordHash, passwordChangedAt: at } });
+    // Đổi/đặt lại mật khẩu thu hồi MỌI token cá nhân (SPEC-mcp-agent, ADR-302). CHỈ gọi trong transaction.
+    await this.revokeUserPersonalTokens(userId, at);
+    return user;
   }
 
   // ---------------------------------------------------------------- token trong mail (SPEC-auth §5.9, AU2)

@@ -58,6 +58,7 @@ import { pageSettings } from "./messages/page-settings";
 import { pageSources } from "./messages/page-sources";
 import { pageStorage } from "./messages/page-storage";
 import { pageSubscriptions } from "./messages/page-subscriptions";
+import { pageTokens } from "./messages/page-tokens";
 import { status } from "./messages/status";
 import { traffic } from "./messages/traffic";
 
@@ -92,6 +93,7 @@ const NAMESPACES = {
     ...pageAlerts.vi,
     ...insights.vi,
     ...pageSettings.vi,
+    ...pageTokens.vi,
     ...pageStorage.vi,
     ...traffic.vi,
     ...hubAdmin.vi,
@@ -125,6 +127,7 @@ const NAMESPACES = {
     ...pageAlerts.en,
     ...insights.en,
     ...pageSettings.en,
+    ...pageTokens.en,
     ...pageStorage.en,
     ...traffic.en,
     ...hubAdmin.en,

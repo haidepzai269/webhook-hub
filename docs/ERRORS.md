@@ -93,8 +93,8 @@ curl -si $API/v1/p/cafe/events -H "Authorization: Bearer $KEY_CHI_DOC" -H 'conte
 
 ## forbidden
 
-**403.** Không được phép (lỗi 403 chung không có mã riêng).
-**Sửa:** nhờ owner của project cấp role phù hợp.
+**403.** Không được phép (lỗi 403 chung không có mã riêng). `/mcp` trả mã này khi request có header `Origin` ngoài `WEB_PUBLIC_URL` / `CORS_ORIGINS` (client không phải trình duyệt không gửi header này).
+**Sửa:** nhờ owner của project cấp role phù hợp. Riêng lỗi `Origin` của `/mcp` thì cấp role không giúp gì: người vận hành hub thêm origin tin cậy vào `CORS_ORIGINS` (hoặc đặt đúng `WEB_PUBLIC_URL`) rồi khởi động lại hub-api.
 ```bash
 # xem "detail" để biết thao tác nào bị chặn
 ```
@@ -141,6 +141,37 @@ curl -si -X POST $API/api/v1/projects -b cookies.txt -H "x-csrf-token: $CSRF" -d
 **Sửa:** xoá project không dùng, hoặc xác minh email để được tạo thêm.
 ```bash
 curl -si -X POST $API/api/v1/projects -b cookies.txt -H "x-csrf-token: $CSRF" -d '{"slug":"thu-n","name":"N"}'
+```
+
+## token_limit
+
+**409 (console).** Đã có tối đa số token cá nhân còn sống (chưa thu hồi, chưa hết hạn). Tham số: `limit`.
+**Sửa:** thu hồi token không dùng nữa rồi tạo lại.
+```bash
+curl -si -X DELETE $API/api/v1/me/tokens/$TOKEN_ID -b cookies.txt -H "x-csrf-token: $CSRF"
+```
+
+## invalid_token
+
+**401 (console và `/mcp`, token cá nhân).** `Authorization: Bearer whp_…` sai, hết hạn hoặc đã thu hồi (đổi/đặt lại mật khẩu cũng thu hồi).
+**Sửa:** tạo token mới trong console.
+```bash
+curl -si $API/api/v1/projects -H "Authorization: Bearer $TOKEN"
+```
+
+## token_not_allowed
+
+**403.** Thao tác không mở cho token cá nhân (tạo/thu hồi token hay API key, mật khẩu, thành viên, route người vận hành…).
+**Sửa:** làm trong console khi đã đăng nhập.
+```bash
+curl -si $API/api/v1/me/tokens -b cookies.txt
+```
+
+## token_read_only
+
+**403.** Token mức "chỉ đọc" gọi thao tác ghi. **Sửa:** dùng token toàn quyền.
+```bash
+curl -si -X POST "$API/api/v1/deliveries/$ID/replay?projectId=$PROJECT" -H "Authorization: Bearer $FULL_TOKEN"
 ```
 
 ## not_found

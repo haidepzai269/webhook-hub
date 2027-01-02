@@ -174,6 +174,7 @@ function mock(method, path) {
   if (p === "/api/v1/badges") return { events: 0, deliveries: 0, dlq: 0 };
   if (p === "/api/v1/catalog/event-types") return { wildcards: ["*"], types: ["payment.succeeded", "payment.failed", "repo.push"] };
   if (p === "/api/v1/connectors") return [];
+  if (p === "/api/v1/me/tokens") return { items: Array.from({ length: 6 }, (_, i) => ({ id: uuid(1500 + i), name: i ? `agent ${i} ${"tên rất dài ".repeat(4)}` : "x".repeat(100), prefix: "whp_Ab3dE9fG", access: i % 2 ? "full" : "read", expiresAt: i % 3 ? iso(-60 * 24 * 30) : null, lastUsedAt: i % 2 ? iso(5) : null, createdAt: iso(60 * 24), revokedAt: i === 5 ? iso(10) : null })) };
   if (p === "/api/v1/me/alert-preferences") return { email: true, telegram: false };
   if (p === "/api/v1/raw-events/orphans") return { items: [], total: 0 };
   if (p.endsWith("/inspect")) return Array.from({ length: 6 }, (_, i) => ({ id: uuid(1400 + i), receivedAt: iso(i * 3), status: i % 2 ? "REJECTED" : "ACCEPTED", diagnosis: { ok: i % 2 === 0, reason: i % 2 ? "signature_mismatch" : undefined, expectedHeader: "x-very-long-signature-header-name-for-this-provider-v2", candidateHeaders: ["x-hub-signature-256", "x-signature", "x-webhook-signature-timestamp"], expectedQueryParam: "token_" + "x".repeat(40) } }));
@@ -191,7 +192,7 @@ const PAGES = [
   "/dashboard", "/dashboard/sources", "/dashboard/destinations", "/dashboard/subscriptions", "/dashboard/events",
   "/dashboard/deliveries", "/dashboard/dlq", "/dashboard/audit", "/dashboard/api-keys", "/dashboard/projects",
   "/dashboard/storage", "/dashboard/alerts", "/dashboard/flow", "/dashboard/settings", "/dashboard/playground",
-  `/dashboard/events/${events[0].id}`, "/alerts", "/settings", "/projects", "/dashboard/ui-kit", "/shop", "/shop/settings",
+  `/dashboard/events/${events[0].id}`, "/alerts", "/settings", "/tokens", "/projects", "/dashboard/ui-kit", "/shop", "/shop/settings",
 ].filter((p) => !ONLY || ONLY.some((o) => p.includes(o)));
 
 /** Chạy trong trang: liệt kê mọi chỗ tràn ngang. Ngoại lệ có chủ đích gắn `data-hscroll-ok` (khối code/JSON/log/canvas). */

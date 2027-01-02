@@ -21,6 +21,9 @@ export const ALL_SCOPES = [
 export type Scope = (typeof ALL_SCOPES)[number];
 export type MemberRoleName = 'owner' | 'developer' | 'viewer';
 
+/** Scope CHỈ ĐỌC — token cá nhân mức `read` không bao giờ vượt tập này (ADR-302). Scope mới mặc định là GHI. */
+export const READ_SCOPES: readonly string[] = ['read:project', 'read:events', 'read:unverified', 'traffic:read', 'storage:read'] satisfies Scope[];
+
 const VIEWER: Scope[] = ['read:project', 'read:events'];
 const DEVELOPER: Scope[] = [...VIEWER, 'publish:events', 'manage:endpoints', 'manage:sources', 'replay:deliveries', 'manage:keys', 'storage:read'];
 const OWNER: Scope[] = [...DEVELOPER, 'manage:members', 'manage:project', 'traffic:read', 'storage:write', 'read:unverified'];

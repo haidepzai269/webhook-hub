@@ -210,6 +210,14 @@ enum TokenPurpose {
   @@schema("hub")
 }
 
+/// SPEC-mcp-agent CAP-2: mức quyền của token cá nhân.
+enum PersonalTokenAccess {
+  read
+  full
+
+  @@schema("hub")
+}
+
 model User {
   id                String     @id @default(uuid()) @db.Uuid
   email             String     @unique @db.VarChar(254) // luôn trim + lowercase
@@ -228,6 +236,7 @@ model User {
   sessions        AuthSession[]
   alertPreference AlertPreference?
   alertEmails     AlertEmail[]
+  accessTokens    PersonalAccessToken[]
   adminAudit      AdminAuditLog[]
 
   @@map("users")
@@ -327,6 +336,27 @@ model AuthAudit {
 
   @@index([userId, createdAt(sort: Desc)])
   @@map("auth_audit")
+  @@schema("hub")
+}
+
+/// SPEC-mcp-agent CAP-1: token cá nhân cho agent — gắn NGƯỜI DÙNG, không tenant_id, không RLS; chỉ qua IdentityRepository.
+/// Chỉ giữ sha256 (hex) của token + prefix để người dùng nhận ra; token đầy đủ không lưu ở đâu cả.
+model PersonalAccessToken {
+  id          String              @id @default(uuid()) @db.Uuid
+  userId      String              @map("user_id") @db.Uuid
+  name        String              @db.VarChar(100)
+  tokenPrefix String              @map("token_prefix") @db.VarChar(16)
+  tokenHash   String              @unique @map("token_hash") @db.Char(64)
+  access      PersonalTokenAccess
+  expiresAt   DateTime?           @map("expires_at") @db.Timestamptz(6) // NULL = vĩnh viễn
+  lastUsedAt  DateTime?           @map("last_used_at") @db.Timestamptz(6)
+  revokedAt   DateTime?           @map("revoked_at") @db.Timestamptz(6)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("personal_access_tokens")
   @@schema("hub")
 }
 

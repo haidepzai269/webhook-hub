@@ -1,0 +1,36 @@
+- id: "1"
+  title: Bảng token cá nhân và API tạo, xem, thu hồi
+  description: >-
+    CAP-1 và mức quyền của CAP-2 ở tầng dữ liệu: bảng mới chỉ lưu băm, hạn 30/90/vĩnh viễn, migration, route console.
+    Chưa xác thực bằng token.
+  spec_checkpoint: true
+- id: "2"
+  title: Xác thực bằng token, phân quyền và audit
+  description: >-
+    CAP-2 và CAP-7: chặn ghi với token chỉ đọc, không vượt vai trò, không dùng quyền operator, ghi audit mọi thao tác ghi.
+  done_checkpoint: true
+- id: "3"
+  title: Trang quản lý token trong console
+  description: >-
+    Giao diện cho CAP-1 trên route của story 1; token đầy đủ chỉ hiện một lần.
+- id: "4"
+  title: Endpoint /mcp và công cụ đọc
+  description: >-
+    CAP-3 và CAP-4 theo mcp-tools.md.
+- id: "5"
+  title: Replay, test end-to-end và hướng dẫn kết nối
+  description: >-
+    CAP-5 và phần đọc + replay của Success signal; kịch bản đích trả 503.
+  done_checkpoint: true
+- id: "6"
+  title: Công cụ setup
+  description: >-
+    CAP-6: project, source, endpoint, subscription, bật/tắt, trả secret ký.
+- id: "7"
+  title: Gửi sự kiện thử
+  description: >-
+    CAP-8.
+- id: "8"
+  title: Công cụ xoá và lưu trữ
+  description: >-
+    CAP-9.

@@ -269,6 +269,8 @@ services:
       - WEB_PROXY_SECRET=${WEB_PROXY_SECRET:-}
       # Web (CORS có credentials, link trong mail, OAuth callback). Local: web docker ở :3000.
       - WEB_PUBLIC_URL=${WEB_PUBLIC_URL:-http://localhost:3000}
+      # Origin thêm ngoài WEB_PUBLIC_URL: CORS và kiểm `Origin` của /mcp (ADR-303). Trống = không thêm.
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
       # Chỉ tin X-Forwarded-For từ service `edge` (IP cố định trên mạng edge_net) — gọi thẳng :4000 (k6) KHÔNG giả được IP.
       - TRUST_PROXY=${TRUST_PROXY:-${EDGE_IP:-10.250.250.6}}
       # AU2 (SPEC-auth §5.9): log (in link ra log, CHỈ local) | resend (RESEND_API_KEY + MAIL_FROM) | gmail (GOOGLE_* + MAIL_FROM, ADR-124) | capture (CHỈ hubv)
@@ -479,7 +481,8 @@ services:
         BUILD_WEB: "1"   # ADR-253: image mặc định không chứa apps/web
         # AU1 (SPEC-auth §9): web proxy /api/* và /auth/* sang hub-api (cookie first-party). Next tính rewrites LÚC
         # BUILD -> URL nội bộ phải có ở build arg (tên service trong mạng compose).
-        HUB_API_INTERNAL_URL: ${HUB_API_INTERNAL_URL:-http://hub-api:4000}
+        # Cố ý KHÔNG nội suy từ .env: trong mạng compose, localhost là chính container web.
+        HUB_API_INTERNAL_URL: http://hub-api:4000
         NEXT_PUBLIC_DEMO_SIMULATE: ${DEMO_SIMULATE:-true}
         # KHÔNG dùng SEPAY_API_KEY thật: giá trị này nằm công khai trong JS của trình duyệt
         NEXT_PUBLIC_DEMO_SEPAY_APIKEY: ${DEMO_SEPAY_APIKEY:-demo_sepay_simulate_key_local_only}

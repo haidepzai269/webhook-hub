@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Controller, Get, Module, Post, RequestMethod, Type, UseGuards } from '@nestjs/common';
@@ -40,8 +41,24 @@ const ADMIN = '22222222-2222-2222-2222-222222222222';
 const cfg = loadAuthConfig({ JWT_SECRET: 'j'.repeat(40), CSRF_SECRET: 'c'.repeat(40), SOCKET_TICKET_SECRET: 's'.repeat(40), OAUTH_COOKIE_SECRET: 'o'.repeat(40) });
 const jwt = new JwtService();
 
+/** Token TOÀN QUYỀN của chính admin — vẫn không được vào khu admin (ADR-302). */
+const ADMIN_TOKEN = `whp_${'a'.repeat(43)}`;
+
 const prisma = {
   identity: () => ({
+    findPersonalTokenByHash: async (hash: string) =>
+      hash === createHash('sha256').update(ADMIN_TOKEN).digest('hex')
+        ? {
+            id: 't-admin',
+            tokenHash: hash,
+            access: 'full',
+            expiresAt: null,
+            revokedAt: null,
+            lastUsedAt: new Date(),
+            user: { id: ADMIN, email: 'a@t.vn', name: 'A', emailVerifiedAt: new Date() },
+          }
+        : null,
+    touchPersonalTokenLastUsed: async () => undefined,
     findLiveSessionWithUser: async (sid: string) => {
       const userId = sid.replace(/^s-/, '');
       return { id: sid, userId, user: { id: userId, email: 'u@t.vn', name: 'U', isOperator: userId === ADMIN, emailVerifiedAt: new Date() } };
@@ -113,6 +130,8 @@ async function violations(controllers: Type[]): Promise<string[]> {
       expectIt('không phiên', await call(r, null, false), 401, 'unauthenticated');
       expectIt('người thường', await call(r, NORMAL, true), 403, 'operator_required');
       if (r.method !== 'GET') expectIt('admin thiếu CSRF', await call(r, ADMIN, false), 403, 'csrf_failed');
+      const byToken = await fetch(base + r.url, { method: r.method, headers: { authorization: `Bearer ${ADMIN_TOKEN}` } });
+      expectIt('token toàn quyền của admin', { status: byToken.status, error: ((await byToken.json().catch(() => ({}))) as { error?: string }).error }, 403, 'token_not_allowed');
       const ok = await call(r, ADMIN, true);
       if (ok.status === 401 || ok.status === 403) out.push(`${r.name}: admin hợp lệ bị chặn (${ok.status} ${ok.error})`);
     }
@@ -135,7 +154,7 @@ describe('[AD:S2-12] mọi route khu admin có SessionGuard + OperatorGuard', ()
     expect(outside.map((r) => r.name)).toEqual([]);
   });
 
-  it('gọi thật từng route: không phiên 401, người thường 403 operator_required, admin thiếu CSRF 403 csrf_failed', async () => {
+  it('gọi thật từng route: không phiên 401, người thường 403 operator_required, admin thiếu CSRF 403 csrf_failed, token whp_ của admin 403 token_not_allowed', async () => {
     expect(DISCOVERED.flatMap(routesOf).length).toBeGreaterThan(0);
     expect(await violations(DISCOVERED)).toEqual([]);
   });

@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 
 /**
- * DX1 (SPEC-dev-experience §2.1): `x-request-id` trên MỌI response của `/v1/p/*` và `/api/v1/*` (kể cả 2xx) — dev báo
+ * DX1 (SPEC-dev-experience §2.1): `x-request-id` trên MỌI response của `/v1/p/*`, `/api/v1/*` và `/mcp` (kể cả 2xx) — dev báo
  * lỗi chỉ cần gửi một chuỗi, admin tra log ra ngay. Nhận id client gửi nếu đúng khuôn (không ký tự lạ -> không chèn
  * được vào log), không thì sinh UUID. `/hooks/*` không đụng tới (bên gọi là provider).
  */
@@ -11,7 +11,7 @@ const ID_RE = /^[A-Za-z0-9._-]{8,128}$/;
 
 export function isDevFacingPath(url: string | undefined): boolean {
   const path = (url ?? '').split('?')[0];
-  return path.startsWith('/v1/p/') || path.startsWith('/api/v1/') || path === '/api/v1';
+  return path.startsWith('/v1/p/') || path.startsWith('/api/v1/') || path === '/api/v1' || path === '/mcp' || path === '/mcp/';
 }
 
 export type RequestWithId = Request & { requestId?: string };

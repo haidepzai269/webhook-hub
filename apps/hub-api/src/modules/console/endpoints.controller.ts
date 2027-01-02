@@ -14,6 +14,7 @@ import { WindowLimiter, parseEventTypes422, publicSubscription } from '../servic
 import { unprocessable } from '../service-api/service-api.controller';
 import { hubError } from '../errors/hub-error';
 import { parseAcceptUnverified } from '../api/accept-unverified';
+import { AllowPersonalToken } from '../auth/personal-token';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -71,6 +72,7 @@ export class ConsoleEndpointsController {
    * chưa nhận sự kiện). `signingSecret` CHỈ có khi hub sinh — lần duy nhất secret rời khỏi hub.
    */
   @Post('endpoints')
+  @AllowPersonalToken('write')
   @RequireScope('manage:endpoints')
   async create(@CurrentTenant() tenantId: string, @AuditActor() auditor: string, @Body() body: any) {
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
