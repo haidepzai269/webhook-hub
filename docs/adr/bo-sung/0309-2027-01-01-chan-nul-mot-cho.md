@@ -1,4 +1,4 @@
-# ADR-305 (bổ sung) — chặn ký tự NUL một chỗ cho mọi công cụ MCP (2027-01-01)
+# ADR-309 (bổ sung) — chặn ký tự NUL một chỗ cho mọi công cụ MCP (2027-01-01)
 
 **Vấn đề:** Gộp story 6–8 có ba cách chặn NUL (`noNul` ở công cụ setup, `hasNul` ở `send_test_event`, công cụ đọc/xoá dựa vào handler); `noNul` dò chuỗi JSON nên chặn nhầm cả chữ `\u0000` viết ra.
 

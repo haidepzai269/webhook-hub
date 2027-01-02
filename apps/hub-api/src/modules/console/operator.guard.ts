@@ -13,7 +13,7 @@ export class OperatorGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const p = context.switchToHttp().getRequest<RequestWithPrincipal>().principal;
     if (!p || p.kind !== 'user') throw authError(HttpStatus.UNAUTHORIZED, 'unauthenticated');
-    if (!p.isOperator) throw hubError('operator_required', {}, 'Chỉ người vận hành hub xem và cấu hình cảnh báo');
+    if (!p.isOperator) throw hubError('operator_required', {}, 'Chỉ admin của hub mới dùng được chức năng này');
     return true;
   }
 }

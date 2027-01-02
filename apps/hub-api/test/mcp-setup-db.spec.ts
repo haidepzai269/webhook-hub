@@ -21,7 +21,7 @@ import { SessionGuard } from '../src/modules/auth/session.guard';
 import { sha256Hex } from '../src/modules/auth/tokens';
 import { ConsoleEndpointsController } from '../src/modules/console/endpoints.controller';
 import { ProjectScopeGuard } from '../src/modules/console/project-scope.guard';
-import { ProjectsController } from '../src/modules/console/projects.controller';
+import { PROJECT_LIMIT_VERIFIED, ProjectsController } from '../src/modules/console/projects.controller';
 import { installErrorHandling } from '../src/modules/errors/install';
 import { IngestController } from '../src/modules/ingest/ingest.controller';
 import { IngestService } from '../src/modules/ingest/ingest.service';
@@ -377,5 +377,43 @@ describeDb('/mcp — công cụ dựng đường đi (story 6, CAP-6; Postgres, 
       expect([tool, r.isError, r.json?.error]).toEqual([tool, true, 'bad_request']);
     }
     expect(await owner.destination.count({ where: { tenantId: P } })).toBe(0);
+  }, 60_000);
+
+  it('token toàn quyền của ADMIN không có quyền admin: không xuyên project, trần project/source vẫn áp, không ghi nhật ký admin', async () => {
+    const admin = await user('adm');
+    await owner.user.update({ where: { id: admin }, data: { isOperator: true } });
+    const bob = await user('adm-bob');
+    const OTHER = await project('adm-o', [[bob, 'owner']]);
+    const theirs = (await call(await connect((await mint(bob, 'full')).token), 'create_endpoint', { projectId: OTHER, name: 'theirs', url: destinationUrl, eventTypes: ['a.b'] })).json;
+    const c = await connect((await mint(admin, 'full')).token);
+    const before = await counts(OTHER);
+    for (const [tool, args] of [
+      ['create_source', { projectId: OTHER, provider: 'github', name: 'x', secret: FAKE_SOURCE_SECRET }],
+      ['create_endpoint', { projectId: OTHER, name: 'x', url: destinationUrl, eventTypes: ['a.b'] }],
+      ['send_test_event', { projectId: OTHER, type: 'a.b', data: {} }],
+      ['set_subscription_active', { projectId: OTHER, subscriptionId: theirs.subscription.id, active: false }],
+      ['archive_destination', { projectId: OTHER, destinationId: theirs.endpoint.id }],
+      ['delete_subscription', { projectId: OTHER, subscriptionId: theirs.subscription.id }],
+    ] as const) {
+      const r = await call(c, tool, args);
+      expect([tool, r.isError, r.json?.error]).toEqual([tool, true, 'not_found']);
+    }
+    expect(await counts(OTHER)).toEqual(before);
+    expect((await call(c, 'list_projects')).json).toEqual([]);
+
+    let last: any;
+    for (let i = 0; i <= PROJECT_LIMIT_VERIFIED; i++) last = await call(c, 'create_project', { slug: `mcps-adm${i}-${run}`, name: 'x' });
+    expect([last.isError, last.json.error]).toEqual([true, 'project_limit']);
+    const P = (await call(c, 'list_projects')).json[0].id;
+    const savedLimit = process.env.SOURCE_LIMIT_PER_PROJECT;
+    try {
+      process.env.SOURCE_LIMIT_PER_PROJECT = '1';
+      expect((await call(c, 'create_source', { projectId: P, provider: 'github', name: 'one', secret: FAKE_SOURCE_SECRET })).isError).toBe(false);
+      expect((await call(c, 'create_source', { projectId: P, provider: 'github', name: 'two', secret: FAKE_SOURCE_SECRET })).json.error).toBe('source_limit');
+    } finally {
+      if (savedLimit === undefined) delete process.env.SOURCE_LIMIT_PER_PROJECT;
+      else process.env.SOURCE_LIMIT_PER_PROJECT = savedLimit;
+    }
+    expect(await owner.adminAuditLog.count({ where: { actorId: admin } })).toBe(0);
   }, 60_000);
 });

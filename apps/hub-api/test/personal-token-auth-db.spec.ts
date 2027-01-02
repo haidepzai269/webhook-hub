@@ -8,7 +8,8 @@ import { JwtModule, JwtService } from '@nestjs/jwt';
 import cookieParser from 'cookie-parser';
 import { issueCsrfToken } from '@hub/common';
 import { PrismaService } from '@hub/database';
-import { describeDb, newTestPrisma } from '../../../libs/database/test/support/test-db';
+import { describeDb, newTestPrisma, purgeAdminAuditForTestUsers } from '../../../libs/database/test/support/test-db';
+import { AdminAuditController } from '../src/modules/admin/admin-audit.controller';
 import { ApiController } from '../src/modules/api/api.controller';
 import { AUTH_CONFIG, loadAuthConfig } from '../src/modules/auth/auth-config';
 import { AuthService } from '../src/modules/auth/auth.service';
@@ -17,6 +18,7 @@ import { SessionGuard } from '../src/modules/auth/session.guard';
 import { sha256Hex, signAccessToken } from '../src/modules/auth/tokens';
 import { ConsoleEndpointsController } from '../src/modules/console/endpoints.controller';
 import { PersonalTokensController } from '../src/modules/console/personal-tokens.controller';
+import { OperatorGuard } from '../src/modules/console/operator.guard';
 import { ProjectScopeGuard } from '../src/modules/console/project-scope.guard';
 import { ProjectsController } from '../src/modules/console/projects.controller';
 import { installErrorHandling } from '../src/modules/errors/install';
@@ -68,6 +70,9 @@ describe('token cá nhân: danh sách route cho phép (quét metadata mọi cont
               const path = `${Reflect.getMetadata(PATH_METADATA, C)}/${Reflect.getMetadata(PATH_METADATA, fn)}`.replace(/\/+$/, '');
               found[`${RequestMethod[Reflect.getMetadata(METHOD_METADATA, fn)]} ${path}`] = kind;
               expect(Reflect.getMetadata(GUARDS_METADATA, C)).toContain(SessionGuard);
+              // Route chỉ-admin (OperatorGuard ở lớp hoặc handler) KHÔNG BAO GIỜ nhận token.
+              const guards = [...(Reflect.getMetadata(GUARDS_METADATA, C) ?? []), ...(Reflect.getMetadata(GUARDS_METADATA, fn) ?? [])];
+              expect([name, guards.includes(OperatorGuard)]).toEqual([name, false]);
             }
           }
         }
@@ -174,13 +179,14 @@ describeDb('Xác thực Bearer whp_ (story 2, Postgres)', () => {
   beforeAll(async () => {
     @Module({
       imports: [JwtModule.register({})],
-      controllers: [ApiController, ProjectsController, ConsoleEndpointsController, PersonalTokensController],
+      controllers: [ApiController, ProjectsController, ConsoleEndpointsController, PersonalTokensController, AdminAuditController],
       providers: [
         { provide: PrismaService, useValue: svc },
         { provide: AUTH_CONFIG, useValue: cfg },
         { provide: EndpointVerifier, useValue: { challenge: async () => ({ verification: 'VERIFIED', verificationError: null }) } },
         SessionGuard,
         ProjectScopeGuard,
+        OperatorGuard,
       ],
     })
     class TestModule {}
@@ -211,6 +217,7 @@ describeDb('Xác thực Bearer whp_ (story 2, Postgres)', () => {
     await owner.source.deleteMany({ where });
     await owner.project.deleteMany({ where: { id: { in: projectIds } } });
     await owner.authAudit.deleteMany({ where: { userId: { in: userIds } } });
+    await purgeAdminAuditForTestUsers(owner, userIds);
     await owner.user.deleteMany({ where: { id: { in: userIds } } });
     await owner.$disconnect();
     await svc.$disconnect();
@@ -301,14 +308,34 @@ describeDb('Xác thực Bearer whp_ (story 2, Postgres)', () => {
     expect(strip(a.body)).toEqual(strip(b.body));
   });
 
-  it('OPERATOR qua token không xuyên project: chỉ thấy project mình là thành viên, không có operator.access', async () => {
-    expect((await http('GET', `/api/v1/events?projectId=${P}`, { cookie: op })).status).toBe(200); // cookie: giữ nguyên quyền operator
-    const before = await owner.auditLog.count({ where: { tenantId: P, action: 'operator.access' } });
+  const adminLog = (userId: string) => owner.adminAuditLog.count({ where: { actorId: userId } });
+
+  it('OPERATOR qua token không xuyên project: chỉ thấy project mình là thành viên, không ghi nhật ký admin', async () => {
+    expect((await http('GET', `/api/v1/events?projectId=${P}`, { cookie: op })).status).toBe(200); // cookie: giữ nguyên quyền admin
+    const before = await adminLog(op.userId);
+    expect(before).toBeGreaterThan(0); // đường cookie CÓ ghi — không thì phép so dưới là rỗng
     const t = await mint(op, 'full');
     expect((await http('GET', `/api/v1/events?projectId=${P}`, { token: t.token })).status).toBe(404);
     expect((await http('POST', `/api/v1/deliveries/${seeded.deliveryId}/replay?projectId=${P}`, { token: t.token, body: {} })).status).toBe(404);
     expect((await http('GET', '/api/v1/projects', { token: t.token })).body.map((p: any) => p.id)).toEqual([OP]);
-    expect(await owner.auditLog.count({ where: { tenantId: P, action: 'operator.access' } })).toBe(before);
+    expect(await adminLog(op.userId)).toBe(before);
+  });
+
+  it('token toàn quyền của admin: route chỉ-admin -> 403 token_not_allowed, hạn mức không đổi', async () => {
+    const t = await mint(op, 'full');
+    const calls: [string, string, unknown?][] = [
+      ['GET', '/api/v1/admin/audit'],
+      ['PUT', `/api/v1/projects/${OP}/storage-quota`, { storageQuotaMb: 5 }],
+      ['PUT', `/api/v1/projects/${P}/storage-quota`, { storageQuotaMb: 5 }],
+    ];
+    const before = await adminLog(op.userId);
+    for (const [method, path, body] of calls) {
+      const r = await http(method, path, { token: t.token, body });
+      expect([method, path, r.status, r.body.error]).toEqual([method, path, 403, 'token_not_allowed']);
+    }
+    expect((await owner.project.findUniqueOrThrow({ where: { id: P } })).storageQuotaMb).toBeNull();
+    expect(await adminLog(op.userId)).toBe(before);
+    expect((await http('GET', '/api/v1/admin/audit', { cookie: op })).status).toBe(200);
   });
 
   it('mọi thao tác ghi qua token có dòng audit ghi user + token id, không có token/hash', async () => {

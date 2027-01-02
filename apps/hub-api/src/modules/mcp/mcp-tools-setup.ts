@@ -8,7 +8,7 @@ import { CREATABLE_PROVIDERS } from '../service-api/source-input';
 import type { McpDeps, ProjectTool, RegisterTool } from './mcp-tools';
 
 /**
- * SPEC-mcp-agent CAP-6 (ADR-305): công cụ dựng đường đi webhook. Vẫn là handler console — kiểm đầu vào, trần, audit nằm
+ * SPEC-mcp-agent CAP-6 (ADR-309): công cụ dựng đường đi webhook. Vẫn là handler console — kiểm đầu vào, trần, audit nằm
  * trong handler; ở đây chỉ chọn TRƯỜNG agent được gửi. Secret ký chỉ ra ở kết quả `create_endpoint` (công cụ ghi ->
  * token chỉ đọc không tới được), không log.
  */

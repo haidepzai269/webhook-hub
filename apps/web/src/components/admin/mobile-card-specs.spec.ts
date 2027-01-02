@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 
 import {
+  ADMIN_AUDIT_MOBILE_CARD,
   AUDIT_MOBILE_CARD,
   DESTINATION_MOBILE_CARD,
   PROJECT_MOBILE_CARD,
@@ -22,6 +23,7 @@ const CASES: [string, MobileCardSpec, string][] = [
   ["Đích", DESTINATION_MOBILE_CARD, "app/(admin)/dashboard/destinations/page.tsx"],
   ["Đăng ký", SUBSCRIPTION_MOBILE_CARD, "app/(admin)/dashboard/subscriptions/page.tsx"],
   ["Nhật ký", AUDIT_MOBILE_CARD, "app/(admin)/dashboard/audit/page.tsx"],
+  ["Nhật ký admin", ADMIN_AUDIT_MOBILE_CARD, "app/(admin)/(hub-admin)/admin/audit/page.tsx"],
   ["Dự án", PROJECT_MOBILE_CARD, "app/(admin)/dashboard/projects/page.tsx"],
   ["Token", TOKEN_MOBILE_CARD, "app/(admin)/(account)/tokens/page.tsx"],
 ];

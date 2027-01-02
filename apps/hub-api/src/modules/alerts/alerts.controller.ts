@@ -19,6 +19,7 @@ import {
   sendTestAlertEmail,
 } from './alerts-api';
 import { AUTH_CONFIG, AuthConfig } from '../auth/auth-config';
+import { adminRequestContext } from '../admin/admin-request-context';
 
 const OPERATOR_SCOPE = 'chuông của operator nhìn MỌI project (SPEC-canh-bao §5.2) — OperatorGuard, đọc qua escape hatch có tên';
 const VIEWER_SCOPE =
@@ -54,16 +55,16 @@ export class AlertsController {
   @UseGuards(OperatorGuard)
   @HttpCode(HttpStatus.OK)
   @NoProjectScope(OPERATOR_SCOPE)
-  ackAll(@Body() body: unknown, @Query() q: Record<string, unknown>, @CurrentUser() actor: string) {
-    return ackAllAlerts(this.prisma, body, q, actor);
+  ackAll(@Req() req: RequestWithPrincipal, @Body() body: unknown, @Query() q: Record<string, unknown>, @CurrentUser() actor: string) {
+    return ackAllAlerts(this.prisma, body, q, actor, new Date(), adminRequestContext(req));
   }
 
   @Post('alerts/:id/ack')
   @UseGuards(OperatorGuard)
   @HttpCode(HttpStatus.OK)
   @NoProjectScope(OPERATOR_SCOPE)
-  ack(@Param('id') id: string, @CurrentUser() actor: string) {
-    return ackAlert(this.prisma, id, actor);
+  ack(@Req() req: RequestWithPrincipal, @Param('id') id: string, @CurrentUser() actor: string) {
+    return ackAlert(this.prisma, id, actor, new Date(), adminRequestContext(req));
   }
 
   @Get('me/alert-preferences')

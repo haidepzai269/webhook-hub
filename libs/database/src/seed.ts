@@ -8,6 +8,7 @@ import { DEFAULT_TENANT_ID, getMasterKey } from './constants';
 import { TenantScopedRepository } from './tenant-scoped.repository';
 import { ALLOW_DEFAULTS_FLAG, checkSyncDestinationsEnv, keyCreatedLogLine, operatorFromEnv, seedTelegramActive } from './seed-env';
 import { IdentityRepository } from './identity.repository';
+import { promoteOperatorsFromEnv } from './operator-emails';
 import { withSystemRlsUrl } from './prisma.service';
 
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
@@ -234,6 +235,8 @@ async function seed() {
   // (migration 20261011000000 cũng chèn dòng này cho DB cũ).
   await ensureDefaultProject();
   await ensureOperator();
+  // Admin S2 (ADR-0276): thêm admin theo OPERATOR_EMAILS (chỉ user có sẵn; hub-api cũng chạy lúc khởi động).
+  await promoteOperatorsFromEnv(new IdentityRepository(prisma), process.env, { info: console.log, warn: console.warn });
   await ensureShopKey();
   await seedDefaultWorld();
   // MS-P2-2 (ADR-088): demo SAU thế giới default — và "đã seed" của default xét theo dữ liệu CỦA default, không toàn DB.

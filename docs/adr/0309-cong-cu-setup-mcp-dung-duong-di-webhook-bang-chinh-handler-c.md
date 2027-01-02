@@ -1,4 +1,4 @@
-# ADR-305 — Công cụ setup MCP: dựng đường đi webhook bằng chính handler console, secret ký trả một lần (2027-01-01)
+# ADR-309 — Công cụ setup MCP: dựng đường đi webhook bằng chính handler console, secret ký trả một lần (2027-01-01)
 
 **Vấn đề:** Agent cần dựng project, source, endpoint, subscription, bật/tắt subscription (SPEC-mcp-agent CAP-6) với đúng quyền, trần, kiểm tra, audit của console; `/mcp` gọi thẳng method của controller nên guard/interceptor/pipe của route không tự chạy.
 

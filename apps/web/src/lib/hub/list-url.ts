@@ -69,6 +69,17 @@ export const AUDIT_PARAMS = {
   ...cursorSpecs,
 } satisfies ParamSpecs;
 
+/** Admin S2: Nhật ký admin — email admin, hành động, đối tượng, khoảng thời gian; `views=1` = gồm lượt vào dự án. */
+export const ADMIN_AUDIT_PARAMS = {
+  actor: { pattern: /^.{1,64}$/ },
+  action: { pattern: /^[a-z_.]{1,48}$/ },
+  target: { pattern: /^.{1,64}$/ },
+  views: { allowed: ["1"] },
+  from: { pattern: ISO },
+  to: { pattern: ISO },
+  ...cursorSpecs,
+} satisfies ParamSpecs;
+
 /** CB4: Cảnh báo (xuyên project, chỉ operator) — dự án, mức, trạng thái, luật. */
 export const ALERT_PARAMS = {
   project: { pattern: UUID },
@@ -112,6 +123,8 @@ export function readParams<S extends ParamSpecs>(sp: ReadableParams, specs: S): 
     if (spec.pattern && !spec.pattern.test(v)) continue;
     out[key] = v;
   }
+  // URL gõ tay có cả hai hướng: API trả 400, "Thử lại" gửi y nguyên nên trang kẹt — giữ một hướng (`before`).
+  if (out.before && out.after) delete out.after;
   return out as ParamValues<S>;
 }
 

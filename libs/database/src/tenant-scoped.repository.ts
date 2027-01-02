@@ -1,4 +1,4 @@
-import { BUCKET_MAX_AGE_DAYS, DEFAULT_STORAGE_POLICIES, eventTypeCandidates, levelFor, parseStorageLevel } from '@hub/common';
+import { BUCKET_MAX_AGE_DAYS, DEFAULT_STORAGE_POLICIES, eventTypeCandidates, levelFor, parseStorageLevel, escapeLike } from '@hub/common';
 import { PrismaClient, Destination, Delivery, Prisma, CircuitState, Source, SourceSecret } from '@prisma/client';
 import { IN_FLIGHT_DELIVERY_STATUSES } from './constants';
 import { tokenAuditContext } from './token-audit-context';
@@ -128,6 +128,19 @@ export class TenantScopedRepository {
    */
   extend<T extends TenantScopedRepository>(Sub: new (prisma: PrismaClientOrTx, tenantId: string) => T): T {
     return new Sub(this.prisma, this.tenantId);
+  }
+
+  // --- Project ---
+
+  /**
+   * CHỈ gọi trong transaction: khoá dòng project của CHÍNH tenant này và đọc hạn mức hiện tại — hai lượt ghi đè song
+   * song xếp hàng, `before` trong nhật ký là giá trị thật bị ghi đè. `NO KEY UPDATE` (đúng mức UPDATE cột thường lấy):
+   * không chặn `FOR KEY SHARE` của khoá ngoại nên ingest của project không phải chờ.
+   */
+  async lockProjectStorageQuota(): Promise<number | null> {
+    const rows = await this.prisma.$queryRaw<{ storageQuotaMb: number | null }[]>`
+      SELECT storage_quota_mb AS "storageQuotaMb" FROM "hub"."projects" WHERE id = ${this.tenantId}::uuid FOR NO KEY UPDATE`;
+    return rows[0]?.storageQuotaMb ?? null;
   }
 
   // --- Sources ---
@@ -1156,7 +1169,8 @@ export class TenantScopedRepository {
   /** Phân trang lùi theo `id` (bigint tăng dần): `before` = id nhỏ nhất của trang trước. */
   async findAuditLogs(opts: { limit: number; before?: bigint }) {
     return this.prisma.auditLog.findMany({
-      where: { tenantId: this.tenantId, ...(opts.before !== undefined ? { id: { lt: opts.before } } : {}) },
+      // Admin S1 (ADR-0277): dòng `operator.access` cũ KHÔNG xoá nhưng owner không bao giờ thấy.
+      where: { tenantId: this.tenantId, action: { not: HIDDEN_FROM_OWNER_ACTION }, ...(opts.before !== undefined ? { id: { lt: opts.before } } : {}) },
       orderBy: { id: 'desc' },
       take: opts.limit,
     });
@@ -1167,7 +1181,7 @@ export class TenantScopedRepository {
    * `dir: 'newer'` trả TĂNG dần sát cursor (trang "Trước"; gọi bên ngoài đảo lại). Kèm `cursorAt` µs UTC.
    */
   async findAuditLogPage(f: AuditLogFilter) {
-    const conds: Prisma.Sql[] = [];
+    const conds: Prisma.Sql[] = [Prisma.sql`AND a.action <> ${HIDDEN_FROM_OWNER_ACTION}`];
     if (f.actor) conds.push(Prisma.sql`AND a.actor ILIKE ${'%' + escapeLike(f.actor) + '%'}`);
     if (f.action) conds.push(Prisma.sql`AND (a.action = ${f.action} OR starts_with(a.action, ${f.action.endsWith('.') ? f.action : f.action + '.'}))`);
     if (f.entityType) conds.push(Prisma.sql`AND a.entity_type = ${f.entityType}`);
@@ -1199,7 +1213,8 @@ export class TenantScopedRepository {
     // Raw DISTINCT (Prisma `distinct` khử trùng trong bộ nhớ sau khi đọc HẾT dòng).
     const col = (c: Prisma.Sql) =>
       this.prisma.$queryRaw<{ v: string }[]>(Prisma.sql`
-        SELECT DISTINCT ${c} AS v FROM hub.audit_logs WHERE tenant_id = ${this.tenantId}::uuid ORDER BY 1 LIMIT 100`);
+        SELECT DISTINCT ${c} AS v FROM hub.audit_logs
+        WHERE tenant_id = ${this.tenantId}::uuid AND action <> ${HIDDEN_FROM_OWNER_ACTION} ORDER BY 1 LIMIT 100`);
     const actions = await col(Prisma.sql`action`);
     const entityTypes = await col(Prisma.sql`entity_type`);
     const actors = await col(Prisma.sql`actor`);
@@ -2357,6 +2372,9 @@ const ALERT_RETURNING = Prisma.sql`id, tenant_id AS "tenantId", rule, severity::
   subject_id AS "subjectId", state::text AS state, opened_at AS "openedAt", last_seen_at AS "lastSeenAt", resolved_at AS "resolvedAt",
   facts, acknowledged_at AS "acknowledgedAt", acknowledged_by AS "acknowledgedBy"`;
 
+/** Admin S1 (ADR-0277): hành động CŨ của hub ghi ở audit tenant — ẩn khỏi mọi đường đọc của owner/developer/viewer. */
+export const HIDDEN_FROM_OWNER_ACTION = 'operator.access';
+
 export interface AuditLogInput {
   action: string;
   entityType: string;
@@ -2495,10 +2513,6 @@ export interface DeadDeliveryRef {
 }
 
 /** `%` `_` `\` trong chuỗi người dùng gõ là ký tự thường, không phải wildcard của ILIKE. */
-function escapeLike(s: string) {
-  return s.replace(/[\\%_]/g, (c) => '\\' + c);
-}
-
 export interface PollEventsOptions {
   after: bigint;
   limit: number;
