@@ -419,7 +419,9 @@ describeDb('Xác thực Bearer whp_ (story 2, Postgres)', () => {
     await auth.logoutAll(principal(u), { ip: '127.0.0.1' } as never);
     expect(await live(u)).toBe(2);
     expect((await http('GET', '/api/v1/projects', { token: t.token })).status).toBe(200);
-    await auth.changePassword(principal(u), { currentPassword: PASSWORD, password: 'mat-khau-moi-rat-dai-7364' }, { ip: '127.0.0.1' } as never);
+    // logout-all đã thu hồi phiên cũ; đổi mật khẩu kiểm lại phiên dưới khoá (ADR-305) nên phải đăng nhập lại.
+    const again = { ...u, ...(await session(u.userId)) };
+    await auth.changePassword(principal(again), { currentPassword: PASSWORD, password: 'mat-khau-moi-rat-dai-7364' }, { ip: '127.0.0.1' } as never);
     expect(await live(u)).toBe(0);
     expect((await http('GET', '/api/v1/projects', { token: t.token })).status).toBe(401);
   });
