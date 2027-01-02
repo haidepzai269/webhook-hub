@@ -18,7 +18,23 @@ import { McpController } from '../src/modules/mcp/mcp.controller';
 
 const cfg = loadAuthConfig({ JWT_SECRET: 'j'.repeat(40), CSRF_SECRET: 'c'.repeat(40), SOCKET_TICKET_SECRET: 's'.repeat(40), OAUTH_COOKIE_SECRET: 'o'.repeat(40) });
 
-const WRITE_TOOLS = ['replay_delivery'];
+// Story 5–8: MỌI công cụ ghi kèm đối số đủ qua kiểm đầu vào (thiếu projectId) — một danh sách cho mọi kiểm tra bên dưới.
+const NIL = '00000000-0000-0000-0000-000000000000';
+const WRITE_ARGS: Record<string, Record<string, unknown>> = {
+  replay_delivery: { deliveryId: NIL },
+  create_project: { slug: 'mcp-refused', name: 'x' },
+  create_source: { provider: 'github', name: 'x' },
+  create_endpoint: { name: 'x', url: 'http://example.test/', eventTypes: ['a.b'] },
+  create_subscription: { destinationId: NIL, name: 'x', eventTypes: ['a.b'] },
+  set_subscription_active: { subscriptionId: NIL, active: false },
+  send_test_event: { type: 'order.created', data: {} },
+  delete_subscription: { subscriptionId: NIL },
+  delete_destination: { destinationId: NIL },
+  archive_source: { sourceId: NIL },
+  archive_destination: { destinationId: NIL },
+  archive_subscription: { subscriptionId: NIL },
+};
+const WRITE_TOOLS = Object.keys(WRITE_ARGS);
 const READ_TOOLS = [
   'get_event',
   'get_overview',
@@ -175,11 +191,14 @@ describeDb('/mcp — công cụ đọc (story 4, Postgres, MCP client thật qua
     await expect(connect(revoked.token)).rejects.toThrow();
   });
 
-  it('kết nối và liệt kê ĐÚNG các công cụ: đọc khai readOnlyHint, công cụ ghi duy nhất (story 5) khai ngược lại', async () => {
+  it('kết nối và liệt kê ĐÚNG các công cụ: đọc khai readOnlyHint, công cụ ghi khai ngược lại', async () => {
     const c = await connect((await mint(alice, 'full')).token);
     const { tools } = await c.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...READ_TOOLS, ...WRITE_TOOLS].sort());
-    for (const t of tools) expect([t.name, t.annotations?.readOnlyHint]).toEqual([t.name, !WRITE_TOOLS.includes(t.name)]);
+    for (const t of tools) {
+      expect([t.name, t.annotations?.readOnlyHint]).toEqual([t.name, !WRITE_TOOLS.includes(t.name)]);
+      expect([t.name, !!t.annotations?.destructiveHint]).toEqual([t.name, /^(delete|archive)_/.test(t.name)]);
+    }
   });
 
   it('mỗi công cụ trả ĐÚNG bằng route console cho cùng token (token đọc, owner và viewer)', async () => {
@@ -230,10 +249,10 @@ describeDb('/mcp — công cụ đọc (story 4, Postgres, MCP client thật qua
     const c = await connect((await mint(alice, 'full')).token);
     const { tools } = await c.listTools();
     const strip = (r: { json: any }) => ({ ...r.json, requestId: undefined });
-    for (const t of tools.filter((x) => x.name !== 'list_projects')) {
+    for (const t of tools.filter((x) => x.name !== 'list_projects' && x.name !== 'create_project')) {
       const extra = t.name === 'get_event' ? { eventId: theirs.eventId } : t.name === 'inspect_source' ? { sourceId: theirs.sourceId } : t.name === 'replay_delivery' ? { deliveryId: theirs.deliveryId } : {};
-      const other = await call(c, t.name, { projectId: OTHER, ...extra });
-      const none = await call(c, t.name, { projectId: randomUUID(), ...extra });
+      const other = await call(c, t.name, { ...WRITE_ARGS[t.name], ...extra, projectId: OTHER });
+      const none = await call(c, t.name, { ...WRITE_ARGS[t.name], ...extra, projectId: randomUUID() });
       expect([t.name, other.isError, other.json.error]).toEqual([t.name, true, 'not_found']);
       expect([t.name, strip(other)]).toEqual([t.name, strip(none)]);
       expect(other.json.fix).toMatch(/list_projects/);
@@ -289,14 +308,31 @@ describeDb('/mcp — công cụ đọc (story 4, Postgres, MCP client thật qua
     }
   });
 
-  it('công cụ đọc không ghi gì vào DB; chưa có công cụ setup/xoá (story sau)', async () => {
-    const c = await connect((await mint(alice, 'full')).token);
-    const before = [await owner.delivery.count({ where: { tenantId: P } }), await owner.auditLog.count({ where: { tenantId: P } })];
-    for (const name of ['create_source', 'send_test_event', 'delete_subscription']) {
-      expect([name, (await call(c, name, { projectId: P })).isError]).toEqual([name, true]);
+  it('token chỉ đọc và viewer (token toàn quyền) bị từ chối ở MỌI công cụ ghi; không dòng nào trong DB đổi', async () => {
+    const snapshot = async () => {
+      const where = { tenantId: P };
+      return [
+        await owner.projectMember.count({ where: { userId: { in: [alice, vic] } } }),
+        await owner.source.count({ where: { ...where, archivedAt: null } }),
+        await owner.destination.count({ where: { ...where, archivedAt: null } }),
+        await owner.subscription.count({ where: { ...where, archivedAt: null, isActive: true } }),
+        await owner.event.count({ where }),
+        await owner.delivery.count({ where }),
+        await owner.auditLog.count({ where }),
+      ];
+    };
+    const before = await snapshot();
+    const read = await connect((await mint(alice, 'read')).token);
+    const viewer = await connect((await mint(vic, 'full')).token);
+    for (const [name, args] of Object.entries(WRITE_ARGS)) {
+      const ro = await call(read, name, name === 'create_project' ? args : { projectId: P, ...args });
+      expect([name, ro.isError, ro.json?.error]).toEqual([name, true, 'token_read_only']);
+      if (name === 'create_project') continue; // không thuộc project nào: viewer ở P vẫn tạo được project của mình
+      const v = await call(viewer, name, { projectId: P, ...args });
+      expect([name, v.isError, v.json?.error]).toEqual([name, true, 'missing_scope']);
     }
-    await call(c, 'list_dlq', { projectId: P });
-    expect([await owner.delivery.count({ where: { tenantId: P } }), await owner.auditLog.count({ where: { tenantId: P } })]).toEqual(before);
+    await call(read, 'list_dlq', { projectId: P });
+    expect(await snapshot()).toEqual(before);
   });
 
   it('review story 4 #1: limit quảng bá = trần thật của console (deliveries/dlq 50, events 100) — không cắt lặng lẽ', async () => {
@@ -328,7 +364,7 @@ describeDb('/mcp — công cụ đọc (story 4, Postgres, MCP client thật qua
     const valid: Record<string, string> = { projectId: P, eventId: mine.eventId, sourceId: mine.sourceId, deliveryId: mine.deliveryId };
     for (const t of tools) {
       const schema = t.inputSchema as { properties?: Record<string, { type?: string }>; required?: string[] };
-      const base = Object.fromEntries((schema.required ?? []).map((k) => [k, valid[k]]));
+      const base = { ...WRITE_ARGS[t.name], ...Object.fromEntries((schema.required ?? []).filter((k) => valid[k]).map((k) => [k, valid[k]])) };
       for (const [key, prop] of Object.entries(schema.properties ?? {})) {
         if (prop.type !== 'string') continue;
         const r = await call(c, t.name, { ...base, [key]: `${valid[key] ?? 'x'}\u0000` });
@@ -343,6 +379,8 @@ describeDb('/mcp — công cụ đọc (story 4, Postgres, MCP client thật qua
       const r = await call(c, tool, { projectId: P, ...args });
       expect([tool, r.isError, r.json.error, r.json.field]).toEqual([tool, true, 'bad_request', field]);
     }
+    // Chữ "\u0000" viết ra (6 ký tự thường) không phải ký tự NUL.
+    expect((await call(c, 'get_event', { projectId: P, eventId: 'a\\u0000b' })).json.error).toBe('not_found');
   });
 
   it('review story 4 #3 (console): cùng tham số NUL ở route console -> 400 bad_request, không 500', async () => {
