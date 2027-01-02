@@ -356,6 +356,12 @@
       "note": "Chế độ hub-all (ADR-129): HA1 con chết -> dừng hết, exit≠0 · HA2 SIGTERM drain cả hai, exit 0, log gắn proc · HA3 SIGKILL sau hạn · HA4 e2e hubv image thật."
     },
     {
+      "ns": "AU",
+      "codes": "SP1-SP7",
+      "requireTest": true,
+      "note": "Mật khẩu cũ đua với đổi mật khẩu (ADR-305): SP1 đăng nhập kiểm lại hash + luật chưa-xác-minh dưới khoá · SP2 đổi mật khẩu kiểm lại phiên + hash dưới khoá · SP3 vòng đua nhiều lượt · SP4 seed admin nhận lại tài khoản chưa xác minh · SP5 máy đổi mật khẩu vẫn đăng nhập khi tự refresh · SP6 lỗi hạ tầng không ăn hạn mức đăng nhập · SP7 đổi mật khẩu chỉ giữ phiên gọi + dòng kế nhiệm, thu hồi tổ tiên. Test L1 apps/hub-api/test/stale-password-db.spec.ts."
+    },
+    {
       "ns": "BP",
       "codes": "T24",
       "requireTest": true,
